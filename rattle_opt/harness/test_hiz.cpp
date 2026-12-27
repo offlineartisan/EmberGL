@@ -108,7 +108,7 @@ namespace
     enum {depth_hiz=true};
     enum {rt0_fmt=pixfmt_r8g8b8a8};
     enum {tile_width=64, tile_height=64};
-    enum {tile_order=tileorder_linear};
+    enum {tile_order=tileorder_morton};
   };
 
   int g_failures=0;
