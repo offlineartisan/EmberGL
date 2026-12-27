@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Proved `#![total]` Regime A scalar baseline kernels for EmberGL Hi-Z
+//! 16x16 depth tile reductions (`u8` / `u16`) and Hi-Z region occlusion culling.
+
+ghost { from native.List use get_or };
+
+#[inline(always)]
+fn min_u8(a: u8, b: u8) -> u8
+    ensures { result ≡ min a b }
+{
+    if a < b { a } else { b }
+}
+
+#[inline(always)]
+fn max_u8(a: u8, b: u8) -> u8
+    ensures { result ≡ max a b }
+{
+    if b < a { a } else { b }
+}
+
+#[inline(always)]
+fn min_u16(a: u16, b: u16) -> u16
+    ensures { result ≡ min a b }
+{
+    if a < b { a } else { b }
+}
+
+#[inline(always)]
+fn max_u16(a: u16, b: u16) -> u16
+    ensures { result ≡ max a b }
+{
+    if b < a { a } else { b }
+}
+
+/// Scalar 16x16 `u8` depth tile minimum reduction -> `hiz_value<uint8_t>(tile_minz) = tile_minz << 8`.
+/// Mirrors fixed `rasterizer::update_hiz<uint8_t>` in `hizmode_min` (`tile_minz = zbuf[0]`).
+pub fn hiz_tile_min_u8_base(zbuf: &[u8], base_off: usize, pitch: usize) -> u16
+    requires {
+        (16 ≤ pitch)
+        × (pitch ≤ 4096)
+        × (base_off + 15 * pitch + 16 ≤ length zbuf.now)
+    }
+    ensures {
+        (result ≡ specs.tile16x16_min zbuf.now base_off pitch * 256)
+        × ((r : ℕ) → (c : ℕ) → r < 16 → c < 16
+            → result ≤ get_or zbuf.now (base_off + r * pitch + c) 0 * 256)
+    }
+{
+    let mut tile_minz: u8 = zbuf[base_off];
+    let mut r: usize = 0;
+    'rows: while r < 16 {
+        let row = base_off + r * pitch;
+        let m0 = min_u8(min_u8(min_u8(zbuf[row], zbuf[row + 1]), zbuf[row + 2]), zbuf[row + 3]);
+        let m1 = min_u8(min_u8(min_u8(zbuf[row + 4], zbuf[row + 5]), zbuf[row + 6]), zbuf[row + 7]);
+        let m2 = min_u8(min_u8(min_u8(zbuf[row + 8], zbuf[row + 9]), zbuf[row + 10]), zbuf[row + 11]);
+        let m3 = min_u8(min_u8(min_u8(zbuf[row + 12], zbuf[row + 13]), zbuf[row + 14]), zbuf[row + 15]);
+        let row_min = min_u8(min_u8(min_u8(m0, m1), m2), m3);
+        tile_minz = min_u8(tile_minz, row_min);
+        r += 1;
+    }
+    (tile_minz as u16) << 8
+}
+
+/// Scalar 16x16 `u8` depth tile maximum reduction -> `hiz_value<uint8_t>(tile_maxz) = tile_maxz << 8`.
+pub fn hiz_tile_max_u8_base(zbuf: &[u8], base_off: usize, pitch: usize) -> u16
+    requires {
+        (16 ≤ pitch)
+        × (pitch ≤ 4096)
+        × (base_off + 15 * pitch + 16 ≤ length zbuf.now)
+    }
+    ensures {
+        (result ≡ specs.tile16x16_max zbuf.now base_off pitch * 256)
+        × ((r : ℕ) → (c : ℕ) → r < 16 → c < 16
+            → get_or zbuf.now (base_off + r * pitch + c) 0 * 256 ≤ result)
+    }
+{
+    let mut tile_maxz: u8 = 0;
+    let mut r: usize = 0;
+    'rows: while r < 16 {
+        let row = base_off + r * pitch;
+        let m0 = max_u8(max_u8(max_u8(zbuf[row], zbuf[row + 1]), zbuf[row + 2]), zbuf[row + 3]);
+        let m1 = max_u8(max_u8(max_u8(zbuf[row + 4], zbuf[row + 5]), zbuf[row + 6]), zbuf[row + 7]);
+        let m2 = max_u8(max_u8(max_u8(zbuf[row + 8], zbuf[row + 9]), zbuf[row + 10]), zbuf[row + 11]);
+        let m3 = max_u8(max_u8(max_u8(zbuf[row + 12], zbuf[row + 13]), zbuf[row + 14]), zbuf[row + 15]);
+        let row_max = max_u8(max_u8(max_u8(m0, m1), m2), m3);
+        tile_maxz = max_u8(tile_maxz, row_max);
+        r += 1;
+    }
+    (tile_maxz as u16) << 8
+}
+
+/// Scalar 16x16 `u16` depth tile minimum reduction -> `hiz_value<uint16_t>(tile_minz) = tile_minz`.
+pub fn hiz_tile_min_u16_base(zbuf: &[u16], base_off: usize, pitch: usize) -> u16
+    requires {
+        (16 ≤ pitch)
+        × (pitch ≤ 4096)
+        × (base_off + 15 * pitch + 16 ≤ length zbuf.now)
+    }
+    ensures {
+        (result ≡ specs.tile16x16_min zbuf.now base_off pitch)
+        × ((r : ℕ) → (c : ℕ) → r < 16 → c < 16
+            → result ≤ get_or zbuf.now (base_off + r * pitch + c) 0)
+    }
+{
+    let mut tile_minz: u16 = zbuf[base_off];
+    let mut r: usize = 0;
+    'rows: while r < 16 {
+        let row = base_off + r * pitch;
+        let m0 = min_u16(min_u16(min_u16(zbuf[row], zbuf[row + 1]), zbuf[row + 2]), zbuf[row + 3]);
+        let m1 = min_u16(min_u16(min_u16(zbuf[row + 4], zbuf[row + 5]), zbuf[row + 6]), zbuf[row + 7]);
+        let m2 = min_u16(min_u16(min_u16(zbuf[row + 8], zbuf[row + 9]), zbuf[row + 10]), zbuf[row + 11]);
+        let m3 = min_u16(min_u16(min_u16(zbuf[row + 12], zbuf[row + 13]), zbuf[row + 14]), zbuf[row + 15]);
+        let row_min = min_u16(min_u16(min_u16(m0, m1), m2), m3);
+        tile_minz = min_u16(tile_minz, row_min);
+        r += 1;
+    }
+    tile_minz
+}
+
+/// Scalar 16x16 `u16` depth tile maximum reduction -> `hiz_value<uint16_t>(tile_maxz) = tile_maxz`.
+pub fn hiz_tile_max_u16_base(zbuf: &[u16], base_off: usize, pitch: usize) -> u16
+    requires {
+        (16 ≤ pitch)
+        × (pitch ≤ 4096)
+        × (base_off + 15 * pitch + 16 ≤ length zbuf.now)
+    }
+    ensures {
+        (result ≡ specs.tile16x16_max zbuf.now base_off pitch)
+        × ((r : ℕ) → (c : ℕ) → r < 16 → c < 16
+            → get_or zbuf.now (base_off + r * pitch + c) 0 ≤ result)
+    }
+{
+    let mut tile_maxz: u16 = 0;
+    let mut r: usize = 0;
+    'rows: while r < 16 {
+        let row = base_off + r * pitch;
+        let m0 = max_u16(max_u16(max_u16(zbuf[row], zbuf[row + 1]), zbuf[row + 2]), zbuf[row + 3]);
+        let m1 = max_u16(max_u16(max_u16(zbuf[row + 4], zbuf[row + 5]), zbuf[row + 6]), zbuf[row + 7]);
+        let m2 = max_u16(max_u16(max_u16(zbuf[row + 8], zbuf[row + 9]), zbuf[row + 10]), zbuf[row + 11]);
+        let m3 = max_u16(max_u16(max_u16(zbuf[row + 12], zbuf[row + 13]), zbuf[row + 14]), zbuf[row + 15]);
+        let row_max = max_u16(max_u16(max_u16(m0, m1), m2), m3);
+        tile_maxz = max_u16(tile_maxz, row_max);
+        r += 1;
+    }
+    tile_maxz
+}
+
+/// Hi-Z region min occlusion test matching fixed `rasterizer::rasterize_tile` (`min_hiz = 0xffff`).
+/// Returns `true` iff every Hi-Z tile in `[0..height) x [0..width)` is strictly greater than `cluster_maxz`.
+pub fn hiz_cull_min_base(
+    hiz_buf: &[u16],
+    base_off: usize,
+    width: usize,
+    height: usize,
+    pitch: usize,
+    cluster_maxz: u16,
+) -> bool
+    requires {
+        (0 < width)
+        × (0 < height)
+        × (width ≤ pitch)
+        × (pitch ≤ 256)
+        × (height ≤ 256)
+        × (base_off + height * pitch ≤ length hiz_buf.now)
+    }
+    ensures {
+        (result ≡ ltb cluster_maxz (specs.rect_min hiz_buf.now base_off pitch width height))
+        × (result ≡ true → (y : ℕ) → (x : ℕ) → y < height → x < width
+            → cluster_maxz < get_or hiz_buf.now (base_off + y * pitch + x) 0)
+    }
+{
+    let mut min_hiz: u16 = 0xffff;
+    let mut y: usize = 0;
+    'outer: while y < height {
+        let row = base_off + y * pitch;
+        let mut x: usize = 0;
+        'inner: while x < width {
+            min_hiz = min_u16(min_hiz, hiz_buf[row + x]);
+            x += 1;
+        }
+        y += 1;
+    }
+    min_hiz > cluster_maxz
+}
+
+/// Hi-Z region max occlusion test matching `rasterizer::rasterize_tile` (`max_hiz = 0`).
+/// Returns `true` iff every Hi-Z tile in `[0..height) x [0..width)` is strictly less than `cluster_minz`.
+pub fn hiz_cull_max_base(
+    hiz_buf: &[u16],
+    base_off: usize,
+    width: usize,
+    height: usize,
+    pitch: usize,
+    cluster_minz: u16,
+) -> bool
+    requires {
+        (0 < width)
+        × (0 < height)
+        × (width ≤ pitch)
+        × (pitch ≤ 256)
+        × (height ≤ 256)
+        × (base_off + height * pitch ≤ length hiz_buf.now)
+    }
+    ensures {
+        (result ≡ ltb (specs.rect_max hiz_buf.now base_off pitch width height) cluster_minz)
+        × (result ≡ true → (y : ℕ) → (x : ℕ) → y < height → x < width
+            → get_or hiz_buf.now (base_off + y * pitch + x) 0 < cluster_minz)
+    }
+{
+    let mut max_hiz: u16 = 0;
+    let mut y: usize = 0;
+    'outer: while y < height {
+        let row = base_off + y * pitch;
+        let mut x: usize = 0;
+        'inner: while x < width {
+            max_hiz = max_u16(max_hiz, hiz_buf[row + x]);
+            x += 1;
+        }
+        y += 1;
+    }
+    max_hiz < cluster_minz
+}
+
+#[test]
+fn test_hiz_tile_base()
+    panics_only_if { ⊤ }
+{
+    let mut tile8: [u8; 256] = [191; 256];
+    tile8[255] = 153;
+    let r8_min = hiz_tile_min_u8_base(&tile8, 0, 16);
+    let r8_max = hiz_tile_max_u8_base(&tile8, 0, 16);
+    assert!(r8_min == (153_u16 << 8));
+    assert!(r8_max == (191_u16 << 8));
+
+    let mut tile16: [u16; 256] = [49151; 256];
+    tile16[17] = 39321;
+    let r16_min = hiz_tile_min_u16_base(&tile16, 0, 16);
+    let r16_max = hiz_tile_max_u16_base(&tile16, 0, 16);
+    assert!(r16_min == 39321);
+    assert!(r16_max == 49151);
+}
+
+#[test]
+fn test_hiz_cull_base()
+    panics_only_if { ⊤ }
+{
+    let hiz_grid: [u16; 16] = [49151; 16];
+    let c0 = hiz_cull_min_base(&hiz_grid, 0, 4, 4, 4, 16383);
+    let c1 = hiz_cull_min_base(&hiz_grid, 0, 4, 4, 4, 58981);
+    let c2 = hiz_cull_max_base(&hiz_grid, 0, 4, 4, 4, 58981);
+    let c3 = hiz_cull_max_base(&hiz_grid, 0, 4, 4, 4, 16383);
+    assert!(c0);
+    assert!(!c1);
+    assert!(c2);
+    assert!(!c3);
+}

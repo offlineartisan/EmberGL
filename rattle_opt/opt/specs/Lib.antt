@@ -1,0 +1,32 @@
+-- SPDX-License-Identifier: MIT
+-- Column-wise SIMD reduction specs for EmberGL Hi-Z 16x16 tiles (0 axioms).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, max, min, ℕ, ◌*◌, ◌+◌
+from native.List use get_or
+pub from Rattle.embergl_base.specs use
+    row16_max, row16_min, tile16x16_max, tile16x16_min, tile_max_rows, tile_min_rows
+
+-- Column `c` minimum across rows `0 .. r` (inclusive) of a 16-wide tile with stride `pitch`.
+abbrev pub col_min_rows : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+col_min_rows zbuf base_off pitch c zero = get_or zbuf (base_off + c) 0
+col_min_rows zbuf base_off pitch c (suc r) =
+    min (col_min_rows zbuf base_off pitch c r) (get_or zbuf (base_off + suc r * pitch + c) 0)
+
+-- Column `c` maximum across rows `0 .. r` (inclusive) of a 16-wide tile with stride `pitch`.
+abbrev pub col_max_rows : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+col_max_rows zbuf base_off pitch c zero = get_or zbuf (base_off + c) 0
+col_max_rows zbuf base_off pitch c (suc r) =
+    max (col_max_rows zbuf base_off pitch c r) (get_or zbuf (base_off + suc r * pitch + c) 0)
+
+abbrev pub min16_fn : (ℕ → ℕ) → ℕ
+min16_fn f =
+    min (min (min (min (min (min (min (min (min (min (min (min (min (min (min
+        (f 0) (f 1)) (f 2)) (f 3)) (f 4)) (f 5)) (f 6)) (f 7))
+        (f 8)) (f 9)) (f 10)) (f 11)) (f 12)) (f 13)) (f 14)) (f 15)
+
+abbrev pub max16_fn : (ℕ → ℕ) → ℕ
+max16_fn f =
+    max (max (max (max (max (max (max (max (max (max (max (max (max (max (max
+        (f 0) (f 1)) (f 2)) (f 3)) (f 4)) (f 5)) (f 6)) (f 7))
+        (f 8)) (f 9)) (f 10)) (f 11)) (f 12)) (f 13)) (f 14)) (f 15)

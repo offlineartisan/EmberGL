@@ -1,0 +1,555 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, cond, false, inl, inr, length, ltb, max, min, refl, true, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
+from Rattle.dsp_core.specs.Lemmas.IntSimdLanes use
+    get_elem_to_get_or, max16_congr, max_left_assoc_4, min16_congr, min_left_assoc_4
+from native.List use elements, get_or, lengths
+from std.Path use ap, sym, ◌∙◌
+from Rattle.embergl_base.specs use
+    rect_max, rect_min, rect_row_max, rect_row_min,
+    row16_max, row16_min, row_max_upto, row_min_upto,
+    tile16x16_max, tile16x16_min, tile_max_rows, tile_min_rows
+from Rattle.embergl_base.crate.needs use
+    hiz_tile_min_u8_base-rows-preserved-goal,
+    hiz_tile_min_u8_base-returns-goal,
+    hiz_tile_max_u8_base-rows-preserved-goal,
+    hiz_tile_max_u8_base-returns-goal,
+    hiz_tile_min_u16_base-rows-preserved-goal,
+    hiz_tile_min_u16_base-returns-goal,
+    hiz_tile_max_u16_base-rows-preserved-goal,
+    hiz_tile_max_u16_base-returns-goal,
+    hiz_cull_min_base-outer-preserved-goal,
+    hiz_cull_min_base-inner-preserved-goal,
+    hiz_cull_min_base-returns-goal,
+    hiz_cull_max_base-outer-preserved-goal,
+    hiz_cull_max_base-inner-preserved-goal,
+    hiz_cull_max_base-returns-goal
+
+-- ============================================================================
+-- Algebraic lemmas for 4-way unrolled 16-element min/max and 2D bounds
+-- ============================================================================
+
+pub row_min_le :
+    (zbuf : List ℕ) (row_off k c : ℕ) → c ≤ k
+    → row_min_upto zbuf row_off k ≤ get_or zbuf (row_off + c) 0
+row_min_le zbuf row_off zero c hc =
+    let eq0 : row_off + c ≡ row_off = omega in
+    grind only (eq0)
+row_min_le zbuf row_off (suc k) c hc =
+    let cases : (c ≤ k) ⊎ (c ≡ suc k) = omega in
+    elim cases
+        [ inl le ↦ omega (row_min_le zbuf row_off k c le)
+        | inr eq ↦
+            let e : row_off + c ≡ row_off + suc k = omega eq in
+            grind only (e)
+        ]
+
+pub row_max_ge :
+    (zbuf : List ℕ) (row_off k c : ℕ) → c ≤ k
+    → get_or zbuf (row_off + c) 0 ≤ row_max_upto zbuf row_off k
+row_max_ge zbuf row_off zero c hc =
+    let eq0 : row_off + c ≡ row_off = omega in
+    grind only (eq0)
+row_max_ge zbuf row_off (suc k) c hc =
+    let cases : (c ≤ k) ⊎ (c ≡ suc k) = omega in
+    elim cases
+        [ inl le ↦ omega (row_max_ge zbuf row_off k c le)
+        | inr eq ↦
+            let e : row_off + c ≡ row_off + suc k = omega eq in
+            grind only (e)
+        ]
+
+pub tile_min_rows_le :
+    (zbuf : List ℕ) (base_off pitch k r c : ℕ) → r ≤ k → c < 16
+    → tile_min_rows zbuf base_off pitch k ≤ get_or zbuf (base_off + r * pitch + c) 0
+tile_min_rows_le zbuf base_off pitch zero r c hr hc =
+    let eq0 : base_off + r * pitch + c ≡ base_off + c = grind (hr) in
+    let h = row_min_le zbuf base_off 15 c omega in
+    grind only (eq0, h)
+tile_min_rows_le zbuf base_off pitch (suc k) r c hr hc =
+    let cases : (r ≤ k) ⊎ (r ≡ suc k) = omega in
+    elim cases
+        [ inl le ↦ omega (tile_min_rows_le zbuf base_off pitch k r c le hc)
+        | inr eq ↦
+            let h = row_min_le zbuf (base_off + suc k * pitch) 15 c omega in
+            let e : base_off + r * pitch + c ≡ base_off + suc k * pitch + c = grind only (eq) in
+            grind only (h, e)
+        ]
+
+pub tile_max_rows_ge :
+    (zbuf : List ℕ) (base_off pitch k r c : ℕ) → r ≤ k → c < 16
+    → get_or zbuf (base_off + r * pitch + c) 0 ≤ tile_max_rows zbuf base_off pitch k
+tile_max_rows_ge zbuf base_off pitch zero r c hr hc =
+    let eq0 : base_off + r * pitch + c ≡ base_off + c = grind (hr) in
+    let h = row_max_ge zbuf base_off 15 c omega in
+    grind only (eq0, h)
+tile_max_rows_ge zbuf base_off pitch (suc k) r c hr hc =
+    let cases : (r ≤ k) ⊎ (r ≡ suc k) = omega in
+    elim cases
+        [ inl le ↦ omega (tile_max_rows_ge zbuf base_off pitch k r c le hc)
+        | inr eq ↦
+            let h = row_max_ge zbuf (base_off + suc k * pitch) 15 c omega in
+            let e : base_off + r * pitch + c ≡ base_off + suc k * pitch + c = grind only (eq) in
+            grind only (h, e)
+        ]
+
+pub rect_row_min_le :
+    (hiz : List ℕ) (row_off w x : ℕ) → x < w
+    → rect_row_min hiz row_off w ≤ get_or hiz (row_off + x) 0
+rect_row_min_le _ _ zero _ hx = absurd (omega only hx)
+rect_row_min_le hiz row_off (suc w) x hx =
+    let cases : (x < w) ⊎ (x ≡ w) = omega in
+    elim cases
+        [ inl lt ↦ omega (rect_row_min_le hiz row_off w x lt)
+        | inr eq ↦
+            let e : row_off + x ≡ row_off + w = omega eq in
+            grind only (e)
+        ]
+
+pub rect_min_le :
+    (hiz : List ℕ) (base_off pitch w h y x : ℕ) → y < h → x < w
+    → rect_min hiz base_off pitch w h ≤ get_or hiz (base_off + y * pitch + x) 0
+rect_min_le _ _ _ _ zero _ _ hy _ = absurd (omega only hy)
+rect_min_le hiz base_off pitch w (suc h) y x hy hx =
+    let cases : (y < h) ⊎ (y ≡ h) = omega in
+    elim cases
+        [ inl lt ↦ omega (rect_min_le hiz base_off pitch w h y x lt hx)
+        | inr eq ↦
+            let hr = rect_row_min_le hiz (base_off + h * pitch) w x hx in
+            let e : base_off + y * pitch + x ≡ base_off + h * pitch + x = grind only (eq) in
+            grind only (hr, e)
+        ]
+
+pub rect_row_max_ge :
+    (hiz : List ℕ) (row_off w x : ℕ) → x < w
+    → get_or hiz (row_off + x) 0 ≤ rect_row_max hiz row_off w
+rect_row_max_ge _ _ zero _ hx = absurd (omega only hx)
+rect_row_max_ge hiz row_off (suc w) x hx =
+    let cases : (x < w) ⊎ (x ≡ w) = omega in
+    elim cases
+        [ inl lt ↦ omega (rect_row_max_ge hiz row_off w x lt)
+        | inr eq ↦
+            let e : row_off + x ≡ row_off + w = omega eq in
+            grind only (e)
+        ]
+
+pub rect_max_ge :
+    (hiz : List ℕ) (base_off pitch w h y x : ℕ) → y < h → x < w
+    → get_or hiz (base_off + y * pitch + x) 0 ≤ rect_max hiz base_off pitch w h
+rect_max_ge _ _ _ _ zero _ _ hy _ = absurd (omega only hy)
+rect_max_ge hiz base_off pitch w (suc h) y x hy hx =
+    let cases : (y < h) ⊎ (y ≡ h) = omega in
+    elim cases
+        [ inl lt ↦ omega (rect_max_ge hiz base_off pitch w h y x lt hx)
+        | inr eq ↦
+            let hr = rect_row_max_ge hiz (base_off + h * pitch) w x hx in
+            let e : base_off + y * pitch + x ≡ base_off + h * pitch + x = grind only (eq) in
+            grind only (hr, e)
+        ]
+
+pub min4x4_eq_row16 :
+    (a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 : ℕ)
+    → min (min (min
+        (min (min (min a0 a1) a2) a3)
+        (min (min (min a4 a5) a6) a7))
+        (min (min (min a8 a9) a10) a11))
+        (min (min (min a12 a13) a14) a15)
+      ≡ min (min (min (min (min (min (min (min (min (min (min (min (min (min (min
+        a0 a1) a2) a3) a4) a5) a6) a7) a8) a9) a10) a11) a12) a13) a14) a15
+min4x4_eq_row16 a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 =
+    let q0 = min (min (min a0 a1) a2) a3 in
+    let h1 = min_left_assoc_4 q0 a4 a5 a6 a7 in
+    let q1 = min (min (min (min q0 a4) a5) a6) a7 in
+    let h2 = min_left_assoc_4 q1 a8 a9 a10 a11 in
+    let q2 = min (min (min (min q1 a8) a9) a10) a11 in
+    let h3 = min_left_assoc_4 q2 a12 a13 a14 a15 in
+    grind only (h1, h2, h3)
+
+pub max4x4_eq_row16 :
+    (a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 : ℕ)
+    → max (max (max
+        (max (max (max a0 a1) a2) a3)
+        (max (max (max a4 a5) a6) a7))
+        (max (max (max a8 a9) a10) a11))
+        (max (max (max a12 a13) a14) a15)
+      ≡ max (max (max (max (max (max (max (max (max (max (max (max (max (max (max
+        a0 a1) a2) a3) a4) a5) a6) a7) a8) a9) a10) a11) a12) a13) a14) a15
+max4x4_eq_row16 a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 =
+    let q0 = max (max (max a0 a1) a2) a3 in
+    let h1 = max_left_assoc_4 q0 a4 a5 a6 a7 in
+    let q1 = max (max (max (max q0 a4) a5) a6) a7 in
+    let h2 = max_left_assoc_4 q1 a8 a9 a10 a11 in
+    let q2 = max (max (max (max q1 a8) a9) a10) a11 in
+    let h3 = max_left_assoc_4 q2 a12 a13 a14 a15 in
+    grind only (h1, h2, h3)
+
+pub ruleset default_tactic = (auto, with_elements, with_powers, elements, lengths)
+
+pub hiz_tile_min_u8_base-rows-preserved {𝓁} : hiz_tile_min_u8_base-rows-preserved-goal {𝓁}
+hiz_tile_min_u8_base-rows-preserved known =
+    let g0  = get_elem_to_get_or known.args.zbuf.now known.row.result        known.element-zbuf-2.value  known.element-zbuf-2.is in
+    let g1  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 1)  known.element-zbuf-3.value  known.element-zbuf-3.is in
+    let g2  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 2)  known.element-zbuf-4.value  known.element-zbuf-4.is in
+    let g3  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 3)  known.element-zbuf-5.value  known.element-zbuf-5.is in
+    let g4  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 4)  known.element-zbuf-6.value  known.element-zbuf-6.is in
+    let g5  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 5)  known.element-zbuf-7.value  known.element-zbuf-7.is in
+    let g6  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 6)  known.element-zbuf-8.value  known.element-zbuf-8.is in
+    let g7  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 7)  known.element-zbuf-9.value  known.element-zbuf-9.is in
+    let g8  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 8)  known.element-zbuf-10.value known.element-zbuf-10.is in
+    let g9  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 9)  known.element-zbuf-11.value known.element-zbuf-11.is in
+    let g10 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 10) known.element-zbuf-12.value known.element-zbuf-12.is in
+    let g11 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 11) known.element-zbuf-13.value known.element-zbuf-13.is in
+    let g12 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 12) known.element-zbuf-14.value known.element-zbuf-14.is in
+    let g13 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 13) known.element-zbuf-15.value known.element-zbuf-15.is in
+    let g14 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 14) known.element-zbuf-16.value known.element-zbuf-16.is in
+    let g15 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 15) known.element-zbuf-17.value known.element-zbuf-17.is in
+    let h4 = min4x4_eq_row16
+        known.element-zbuf-2.value known.element-zbuf-3.value known.element-zbuf-4.value known.element-zbuf-5.value
+        known.element-zbuf-6.value known.element-zbuf-7.value known.element-zbuf-8.value known.element-zbuf-9.value
+        known.element-zbuf-10.value known.element-zbuf-11.value known.element-zbuf-12.value known.element-zbuf-13.value
+        known.element-zbuf-14.value known.element-zbuf-15.value known.element-zbuf-16.value known.element-zbuf-17.value in
+    let hc = min16_congr _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        g0 g1 g2 g3 g4 g5 g6 g7 g8 g9 g10 g11 g12 g13 g14 g15 in
+    let row_eq : known.min_u8-row_min.result ≡ row16_min known.args.zbuf.now known.row.result =
+        grind only (h4, hc,
+            known.min_u8.ensures.value, known.min_u8-2.ensures.value, known.min_u8-m0.ensures.value,
+            known.min_u8-3.ensures.value, known.min_u8-4.ensures.value, known.min_u8-m1.ensures.value,
+            known.min_u8-5.ensures.value, known.min_u8-6.ensures.value, known.min_u8-m2.ensures.value,
+            known.min_u8-7.ensures.value, known.min_u8-8.ensures.value, known.min_u8-m3.ensures.value,
+            known.min_u8-9.ensures.value, known.min_u8-10.ensures.value, known.min_u8-row_min.ensures.value) in
+    let cases : (known.rows.r ≡ 0) ⊎ (0 < known.rows.r) = omega in
+    elim cases
+        [ inl hz ↦
+            let h0 : known.rows.tile_minz ≡ get_or known.args.zbuf.now known.args.base_off 0 = known.rows.invariant.1 hz in
+            let hr0 : known.row.result ≡ known.args.base_off = grind (hz, known.row.is) in
+            let hle : row16_min known.args.zbuf.now known.args.base_off ≤ get_or known.args.zbuf.now known.args.base_off 0 =
+                let h = row_min_le known.args.zbuf.now known.args.base_off 15 0 omega in
+                let eq0 : known.args.base_off + 0 ≡ known.args.base_off = omega in
+                grind only (h, eq0) in
+            ( omega
+            , λ bad. absurd omega
+            , λ _. grind only (hz, h0, hr0, hle, row_eq, known.min_u8-tile_minz.ensures.value, known.r.is)
+            )
+        | inr hpos ↦
+            let prev : known.rows.tile_minz ≡ tile_min_rows known.args.zbuf.now known.args.base_off known.args.pitch (known.rows.r - 1) =
+                known.rows.invariant.2 hpos in
+            let rsuc : known.rows.r ≡ suc (known.rows.r - 1) = omega in
+            let step : tile_min_rows known.args.zbuf.now known.args.base_off known.args.pitch known.rows.r
+                       ≡ min (tile_min_rows known.args.zbuf.now known.args.base_off known.args.pitch (known.rows.r - 1))
+                             (row16_min known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch)) =
+                ap (tile_min_rows known.args.zbuf.now known.args.base_off known.args.pitch) rsuc
+                ∙ ap (λ k. min (tile_min_rows known.args.zbuf.now known.args.base_off known.args.pitch (known.rows.r - 1))
+                               (row16_min known.args.zbuf.now (known.args.base_off + k * known.args.pitch))) (sym rsuc) in
+            ( omega
+            , λ bad. absurd omega
+            , λ _.
+                let eqr : known.r.result - 1 ≡ known.rows.r = omega in
+                grind only (eqr, step, prev, row_eq, known.row.is, known.min_u8-tile_minz.ensures.value)
+            )
+        ]
+
+pub hiz_tile_min_u8_base-returns {𝓁} : hiz_tile_min_u8_base-returns-goal {𝓁}
+hiz_tile_min_u8_base-returns known =
+    let hval : known.rows.tile_minz ≡ tile16x16_min known.args.zbuf.now known.args.base_off known.args.pitch =
+        let h = known.rows.invariant.2 omega in
+        let e15 : known.rows.r - 1 ≡ 15 = omega in
+        grind only (h, e15) in
+    ( grind (with_powers, hval, known.ranges-rows.tile_minz)
+    , λ r c hr hc.
+        let hle = tile_min_rows_le known.args.zbuf.now known.args.base_off known.args.pitch 15 r c omega hc in
+        grind (with_powers, hval, hle, known.ranges-rows.tile_minz)
+    )
+
+pub hiz_tile_max_u8_base-rows-preserved {𝓁} : hiz_tile_max_u8_base-rows-preserved-goal {𝓁}
+hiz_tile_max_u8_base-rows-preserved known =
+    let g0  = get_elem_to_get_or known.args.zbuf.now known.row.result        known.element-zbuf.value    known.element-zbuf.is in
+    let g1  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 1)  known.element-zbuf-2.value  known.element-zbuf-2.is in
+    let g2  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 2)  known.element-zbuf-3.value  known.element-zbuf-3.is in
+    let g3  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 3)  known.element-zbuf-4.value  known.element-zbuf-4.is in
+    let g4  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 4)  known.element-zbuf-5.value  known.element-zbuf-5.is in
+    let g5  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 5)  known.element-zbuf-6.value  known.element-zbuf-6.is in
+    let g6  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 6)  known.element-zbuf-7.value  known.element-zbuf-7.is in
+    let g7  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 7)  known.element-zbuf-8.value  known.element-zbuf-8.is in
+    let g8  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 8)  known.element-zbuf-9.value  known.element-zbuf-9.is in
+    let g9  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 9)  known.element-zbuf-10.value known.element-zbuf-10.is in
+    let g10 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 10) known.element-zbuf-11.value known.element-zbuf-11.is in
+    let g11 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 11) known.element-zbuf-12.value known.element-zbuf-12.is in
+    let g12 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 12) known.element-zbuf-13.value known.element-zbuf-13.is in
+    let g13 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 13) known.element-zbuf-14.value known.element-zbuf-14.is in
+    let g14 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 14) known.element-zbuf-15.value known.element-zbuf-15.is in
+    let g15 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 15) known.element-zbuf-16.value known.element-zbuf-16.is in
+    let h4 = max4x4_eq_row16
+        known.element-zbuf.value known.element-zbuf-2.value known.element-zbuf-3.value known.element-zbuf-4.value
+        known.element-zbuf-5.value known.element-zbuf-6.value known.element-zbuf-7.value known.element-zbuf-8.value
+        known.element-zbuf-9.value known.element-zbuf-10.value known.element-zbuf-11.value known.element-zbuf-12.value
+        known.element-zbuf-13.value known.element-zbuf-14.value known.element-zbuf-15.value known.element-zbuf-16.value in
+    let hc = max16_congr _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        g0 g1 g2 g3 g4 g5 g6 g7 g8 g9 g10 g11 g12 g13 g14 g15 in
+    let row_eq : known.max_u8-row_max.result ≡ row16_max known.args.zbuf.now known.row.result =
+        grind only (h4, hc,
+            known.max_u8.ensures.value, known.max_u8-2.ensures.value, known.max_u8-m0.ensures.value,
+            known.max_u8-3.ensures.value, known.max_u8-4.ensures.value, known.max_u8-m1.ensures.value,
+            known.max_u8-5.ensures.value, known.max_u8-6.ensures.value, known.max_u8-m2.ensures.value,
+            known.max_u8-7.ensures.value, known.max_u8-8.ensures.value, known.max_u8-m3.ensures.value,
+            known.max_u8-9.ensures.value, known.max_u8-10.ensures.value, known.max_u8-row_max.ensures.value) in
+    let cases : (known.rows.r ≡ 0) ⊎ (0 < known.rows.r) = omega in
+    elim cases
+        [ inl hz ↦
+            let h0 : known.rows.tile_maxz ≡ 0 = known.rows.invariant.1 hz in
+            let hr0 : known.row.result ≡ known.args.base_off = grind (hz, known.row.is) in
+            ( omega
+            , λ bad. absurd omega
+            , λ _. grind only (hz, h0, hr0, row_eq, known.max_u8-tile_maxz.ensures.value, known.r.is)
+            )
+        | inr hpos ↦
+            let prev : known.rows.tile_maxz ≡ tile_max_rows known.args.zbuf.now known.args.base_off known.args.pitch (known.rows.r - 1) =
+                known.rows.invariant.2 hpos in
+            let rsuc : known.rows.r ≡ suc (known.rows.r - 1) = omega in
+            let step : tile_max_rows known.args.zbuf.now known.args.base_off known.args.pitch known.rows.r
+                       ≡ max (tile_max_rows known.args.zbuf.now known.args.base_off known.args.pitch (known.rows.r - 1))
+                             (row16_max known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch)) =
+                ap (tile_max_rows known.args.zbuf.now known.args.base_off known.args.pitch) rsuc
+                ∙ ap (λ k. max (tile_max_rows known.args.zbuf.now known.args.base_off known.args.pitch (known.rows.r - 1))
+                               (row16_max known.args.zbuf.now (known.args.base_off + k * known.args.pitch))) (sym rsuc) in
+            ( omega
+            , λ bad. absurd omega
+            , λ _.
+                let eqr : known.r.result - 1 ≡ known.rows.r = omega in
+                grind only (eqr, step, prev, row_eq, known.row.is, known.max_u8-tile_maxz.ensures.value)
+            )
+        ]
+
+pub hiz_tile_max_u8_base-returns {𝓁} : hiz_tile_max_u8_base-returns-goal {𝓁}
+hiz_tile_max_u8_base-returns known =
+    let hval : known.rows.tile_maxz ≡ tile16x16_max known.args.zbuf.now known.args.base_off known.args.pitch =
+        let h = known.rows.invariant.2 omega in
+        let e15 : known.rows.r - 1 ≡ 15 = omega in
+        grind only (h, e15) in
+    ( grind (with_powers, hval, known.ranges-rows.tile_maxz)
+    , λ r c hr hc.
+        let hge = tile_max_rows_ge known.args.zbuf.now known.args.base_off known.args.pitch 15 r c omega hc in
+        grind (with_powers, hval, hge, known.ranges-rows.tile_maxz)
+    )
+
+pub hiz_tile_min_u16_base-rows-preserved {𝓁} : hiz_tile_min_u16_base-rows-preserved-goal {𝓁}
+hiz_tile_min_u16_base-rows-preserved known =
+    let g0  = get_elem_to_get_or known.args.zbuf.now known.row.result        known.element-zbuf-2.value  known.element-zbuf-2.is in
+    let g1  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 1)  known.element-zbuf-3.value  known.element-zbuf-3.is in
+    let g2  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 2)  known.element-zbuf-4.value  known.element-zbuf-4.is in
+    let g3  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 3)  known.element-zbuf-5.value  known.element-zbuf-5.is in
+    let g4  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 4)  known.element-zbuf-6.value  known.element-zbuf-6.is in
+    let g5  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 5)  known.element-zbuf-7.value  known.element-zbuf-7.is in
+    let g6  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 6)  known.element-zbuf-8.value  known.element-zbuf-8.is in
+    let g7  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 7)  known.element-zbuf-9.value  known.element-zbuf-9.is in
+    let g8  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 8)  known.element-zbuf-10.value known.element-zbuf-10.is in
+    let g9  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 9)  known.element-zbuf-11.value known.element-zbuf-11.is in
+    let g10 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 10) known.element-zbuf-12.value known.element-zbuf-12.is in
+    let g11 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 11) known.element-zbuf-13.value known.element-zbuf-13.is in
+    let g12 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 12) known.element-zbuf-14.value known.element-zbuf-14.is in
+    let g13 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 13) known.element-zbuf-15.value known.element-zbuf-15.is in
+    let g14 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 14) known.element-zbuf-16.value known.element-zbuf-16.is in
+    let g15 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 15) known.element-zbuf-17.value known.element-zbuf-17.is in
+    let h4 = min4x4_eq_row16
+        known.element-zbuf-2.value known.element-zbuf-3.value known.element-zbuf-4.value known.element-zbuf-5.value
+        known.element-zbuf-6.value known.element-zbuf-7.value known.element-zbuf-8.value known.element-zbuf-9.value
+        known.element-zbuf-10.value known.element-zbuf-11.value known.element-zbuf-12.value known.element-zbuf-13.value
+        known.element-zbuf-14.value known.element-zbuf-15.value known.element-zbuf-16.value known.element-zbuf-17.value in
+    let hc = min16_congr _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        g0 g1 g2 g3 g4 g5 g6 g7 g8 g9 g10 g11 g12 g13 g14 g15 in
+    let row_eq : known.min_u16-row_min.result ≡ row16_min known.args.zbuf.now known.row.result =
+        grind only (h4, hc,
+            known.min_u16.ensures.value, known.min_u16-2.ensures.value, known.min_u16-m0.ensures.value,
+            known.min_u16-3.ensures.value, known.min_u16-4.ensures.value, known.min_u16-m1.ensures.value,
+            known.min_u16-5.ensures.value, known.min_u16-6.ensures.value, known.min_u16-m2.ensures.value,
+            known.min_u16-7.ensures.value, known.min_u16-8.ensures.value, known.min_u16-m3.ensures.value,
+            known.min_u16-9.ensures.value, known.min_u16-10.ensures.value, known.min_u16-row_min.ensures.value) in
+    let cases : (known.rows.r ≡ 0) ⊎ (0 < known.rows.r) = omega in
+    elim cases
+        [ inl hz ↦
+            let h0 : known.rows.tile_minz ≡ get_or known.args.zbuf.now known.args.base_off 0 = known.rows.invariant.1 hz in
+            let hr0 : known.row.result ≡ known.args.base_off = grind (hz, known.row.is) in
+            let hle : row16_min known.args.zbuf.now known.args.base_off ≤ get_or known.args.zbuf.now known.args.base_off 0 =
+                let h = row_min_le known.args.zbuf.now known.args.base_off 15 0 omega in
+                let eq0 : known.args.base_off + 0 ≡ known.args.base_off = omega in
+                grind only (h, eq0) in
+            ( omega
+            , λ bad. absurd omega
+            , λ _. grind only (hz, h0, hr0, hle, row_eq, known.min_u16-tile_minz.ensures.value, known.r.is)
+            )
+        | inr hpos ↦
+            let prev : known.rows.tile_minz ≡ tile_min_rows known.args.zbuf.now known.args.base_off known.args.pitch (known.rows.r - 1) =
+                known.rows.invariant.2 hpos in
+            let rsuc : known.rows.r ≡ suc (known.rows.r - 1) = omega in
+            let step : tile_min_rows known.args.zbuf.now known.args.base_off known.args.pitch known.rows.r
+                       ≡ min (tile_min_rows known.args.zbuf.now known.args.base_off known.args.pitch (known.rows.r - 1))
+                             (row16_min known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch)) =
+                ap (tile_min_rows known.args.zbuf.now known.args.base_off known.args.pitch) rsuc
+                ∙ ap (λ k. min (tile_min_rows known.args.zbuf.now known.args.base_off known.args.pitch (known.rows.r - 1))
+                               (row16_min known.args.zbuf.now (known.args.base_off + k * known.args.pitch))) (sym rsuc) in
+            ( omega
+            , λ bad. absurd omega
+            , λ _.
+                let eqr : known.r.result - 1 ≡ known.rows.r = omega in
+                grind only (eqr, step, prev, row_eq, known.row.is, known.min_u16-tile_minz.ensures.value)
+            )
+        ]
+
+pub hiz_tile_min_u16_base-returns {𝓁} : hiz_tile_min_u16_base-returns-goal {𝓁}
+hiz_tile_min_u16_base-returns known =
+    let hval : known.rows.tile_minz ≡ tile16x16_min known.args.zbuf.now known.args.base_off known.args.pitch =
+        let h = known.rows.invariant.2 omega in
+        let e15 : known.rows.r - 1 ≡ 15 = omega in
+        grind only (h, e15) in
+    ( hval
+    , λ r c hr hc.
+        let hle = tile_min_rows_le known.args.zbuf.now known.args.base_off known.args.pitch 15 r c omega hc in
+        omega (hval, hle)
+    )
+
+pub hiz_tile_max_u16_base-rows-preserved {𝓁} : hiz_tile_max_u16_base-rows-preserved-goal {𝓁}
+hiz_tile_max_u16_base-rows-preserved known =
+    let g0  = get_elem_to_get_or known.args.zbuf.now known.row.result        known.element-zbuf.value    known.element-zbuf.is in
+    let g1  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 1)  known.element-zbuf-2.value  known.element-zbuf-2.is in
+    let g2  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 2)  known.element-zbuf-3.value  known.element-zbuf-3.is in
+    let g3  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 3)  known.element-zbuf-4.value  known.element-zbuf-4.is in
+    let g4  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 4)  known.element-zbuf-5.value  known.element-zbuf-5.is in
+    let g5  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 5)  known.element-zbuf-6.value  known.element-zbuf-6.is in
+    let g6  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 6)  known.element-zbuf-7.value  known.element-zbuf-7.is in
+    let g7  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 7)  known.element-zbuf-8.value  known.element-zbuf-8.is in
+    let g8  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 8)  known.element-zbuf-9.value  known.element-zbuf-9.is in
+    let g9  = get_elem_to_get_or known.args.zbuf.now (known.row.result + 9)  known.element-zbuf-10.value known.element-zbuf-10.is in
+    let g10 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 10) known.element-zbuf-11.value known.element-zbuf-11.is in
+    let g11 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 11) known.element-zbuf-12.value known.element-zbuf-12.is in
+    let g12 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 12) known.element-zbuf-13.value known.element-zbuf-13.is in
+    let g13 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 13) known.element-zbuf-14.value known.element-zbuf-14.is in
+    let g14 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 14) known.element-zbuf-15.value known.element-zbuf-15.is in
+    let g15 = get_elem_to_get_or known.args.zbuf.now (known.row.result + 15) known.element-zbuf-16.value known.element-zbuf-16.is in
+    let h4 = max4x4_eq_row16
+        known.element-zbuf.value known.element-zbuf-2.value known.element-zbuf-3.value known.element-zbuf-4.value
+        known.element-zbuf-5.value known.element-zbuf-6.value known.element-zbuf-7.value known.element-zbuf-8.value
+        known.element-zbuf-9.value known.element-zbuf-10.value known.element-zbuf-11.value known.element-zbuf-12.value
+        known.element-zbuf-13.value known.element-zbuf-14.value known.element-zbuf-15.value known.element-zbuf-16.value in
+    let hc = max16_congr _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        g0 g1 g2 g3 g4 g5 g6 g7 g8 g9 g10 g11 g12 g13 g14 g15 in
+    let row_eq : known.max_u16-row_max.result ≡ row16_max known.args.zbuf.now known.row.result =
+        grind only (h4, hc,
+            known.max_u16.ensures.value, known.max_u16-2.ensures.value, known.max_u16-m0.ensures.value,
+            known.max_u16-3.ensures.value, known.max_u16-4.ensures.value, known.max_u16-m1.ensures.value,
+            known.max_u16-5.ensures.value, known.max_u16-6.ensures.value, known.max_u16-m2.ensures.value,
+            known.max_u16-7.ensures.value, known.max_u16-8.ensures.value, known.max_u16-m3.ensures.value,
+            known.max_u16-9.ensures.value, known.max_u16-10.ensures.value, known.max_u16-row_max.ensures.value) in
+    let cases : (known.rows.r ≡ 0) ⊎ (0 < known.rows.r) = omega in
+    elim cases
+        [ inl hz ↦
+            let h0 : known.rows.tile_maxz ≡ 0 = known.rows.invariant.1 hz in
+            let hr0 : known.row.result ≡ known.args.base_off = grind (hz, known.row.is) in
+            ( omega
+            , λ bad. absurd omega
+            , λ _. grind only (hz, h0, hr0, row_eq, known.max_u16-tile_maxz.ensures.value, known.r.is)
+            )
+        | inr hpos ↦
+            let prev : known.rows.tile_maxz ≡ tile_max_rows known.args.zbuf.now known.args.base_off known.args.pitch (known.rows.r - 1) =
+                known.rows.invariant.2 hpos in
+            let rsuc : known.rows.r ≡ suc (known.rows.r - 1) = omega in
+            let step : tile_max_rows known.args.zbuf.now known.args.base_off known.args.pitch known.rows.r
+                       ≡ max (tile_max_rows known.args.zbuf.now known.args.base_off known.args.pitch (known.rows.r - 1))
+                             (row16_max known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch)) =
+                ap (tile_max_rows known.args.zbuf.now known.args.base_off known.args.pitch) rsuc
+                ∙ ap (λ k. max (tile_max_rows known.args.zbuf.now known.args.base_off known.args.pitch (known.rows.r - 1))
+                               (row16_max known.args.zbuf.now (known.args.base_off + k * known.args.pitch))) (sym rsuc) in
+            ( omega
+            , λ bad. absurd omega
+            , λ _.
+                let eqr : known.r.result - 1 ≡ known.rows.r = omega in
+                grind only (eqr, step, prev, row_eq, known.row.is, known.max_u16-tile_maxz.ensures.value)
+            )
+        ]
+
+pub hiz_tile_max_u16_base-returns {𝓁} : hiz_tile_max_u16_base-returns-goal {𝓁}
+hiz_tile_max_u16_base-returns known =
+    let hval : known.rows.tile_maxz ≡ tile16x16_max known.args.zbuf.now known.args.base_off known.args.pitch =
+        let h = known.rows.invariant.2 omega in
+        let e15 : known.rows.r - 1 ≡ 15 = omega in
+        grind only (h, e15) in
+    ( hval
+    , λ r c hr hc.
+        let hge = tile_max_rows_ge known.args.zbuf.now known.args.base_off known.args.pitch 15 r c omega hc in
+        omega (hval, hge)
+    )
+
+pub hiz_cull_min_base-inner-preserved {𝓁} : hiz_cull_min_base-inner-preserved-goal {𝓁}
+hiz_cull_min_base-inner-preserved known =
+    let xsuc : known.x.result ≡ suc known.inner.x = omega in
+    let step : rect_row_min known.args.hiz_buf.now known.row.result known.x.result
+               ≡ min (rect_row_min known.args.hiz_buf.now known.row.result known.inner.x)
+                     (get_or known.args.hiz_buf.now (known.row.result + known.inner.x) 0) =
+        ap (rect_row_min known.args.hiz_buf.now known.row.result) xsuc in
+    let ge = get_elem_to_get_or known.args.hiz_buf.now (known.row.result + known.inner.x) known.element-hiz_buf.value known.element-hiz_buf.is in
+    ( omega
+    , known.inner.invariant.1
+    , grind only (step, ge, known.inner.invariant.2, known.min_u16-min_hiz.ensures.value)
+    )
+
+pub hiz_cull_min_base-outer-preserved {𝓁} : hiz_cull_min_base-outer-preserved-goal {𝓁}
+hiz_cull_min_base-outer-preserved known =
+    let ysuc : known.y.result ≡ suc known.outer.y = omega in
+    let step : rect_min known.args.hiz_buf.now known.args.base_off known.args.pitch known.args.width known.y.result
+               ≡ min (rect_min known.args.hiz_buf.now known.args.base_off known.args.pitch known.args.width known.outer.y)
+                     (rect_row_min known.args.hiz_buf.now (known.args.base_off + known.outer.y * known.args.pitch) known.args.width) =
+        ap (rect_min known.args.hiz_buf.now known.args.base_off known.args.pitch known.args.width) ysuc in
+    let xeq : known.inner.x ≡ known.args.width = omega in
+    ( omega
+    , grind only (step, xeq, known.inner.invariant.1, known.inner.invariant.2)
+    )
+
+pub hiz_cull_min_base-returns {𝓁} : hiz_cull_min_base-returns-goal {𝓁}
+hiz_cull_min_base-returns known =
+    let yeq : known.outer.y ≡ known.args.height = omega in
+    let hmin : known.outer.min_hiz ≡ rect_min known.args.hiz_buf.now known.args.base_off known.args.pitch known.args.width known.args.height =
+        grind only (yeq, known.outer.invariant.1) in
+    ( grind only (hmin)
+    , λ ht y x hy hx.
+        let hle = rect_min_le known.args.hiz_buf.now known.args.base_off known.args.pitch known.args.width known.args.height y x hy hx in
+        grind only (ht, hmin, hle)
+    )
+
+pub hiz_cull_max_base-inner-preserved {𝓁} : hiz_cull_max_base-inner-preserved-goal {𝓁}
+hiz_cull_max_base-inner-preserved known =
+    let xsuc : known.x.result ≡ suc known.inner.x = omega in
+    let step : rect_row_max known.args.hiz_buf.now known.row.result known.x.result
+               ≡ max (rect_row_max known.args.hiz_buf.now known.row.result known.inner.x)
+                     (get_or known.args.hiz_buf.now (known.row.result + known.inner.x) 0) =
+        ap (rect_row_max known.args.hiz_buf.now known.row.result) xsuc in
+    let ge = get_elem_to_get_or known.args.hiz_buf.now (known.row.result + known.inner.x) known.element-hiz_buf.value known.element-hiz_buf.is in
+    ( omega
+    , known.inner.invariant.1
+    , grind only (step, ge, known.inner.invariant.2, known.max_u16-max_hiz.ensures.value)
+    )
+
+pub hiz_cull_max_base-outer-preserved {𝓁} : hiz_cull_max_base-outer-preserved-goal {𝓁}
+hiz_cull_max_base-outer-preserved known =
+    let ysuc : known.y.result ≡ suc known.outer.y = omega in
+    let step : rect_max known.args.hiz_buf.now known.args.base_off known.args.pitch known.args.width known.y.result
+               ≡ max (rect_max known.args.hiz_buf.now known.args.base_off known.args.pitch known.args.width known.outer.y)
+                     (rect_row_max known.args.hiz_buf.now (known.args.base_off + known.outer.y * known.args.pitch) known.args.width) =
+        ap (rect_max known.args.hiz_buf.now known.args.base_off known.args.pitch known.args.width) ysuc in
+    let xeq : known.inner.x ≡ known.args.width = omega in
+    ( omega
+    , grind only (step, xeq, known.inner.invariant.1, known.inner.invariant.2)
+    )
+
+pub hiz_cull_max_base-returns {𝓁} : hiz_cull_max_base-returns-goal {𝓁}
+hiz_cull_max_base-returns known =
+    let yeq : known.outer.y ≡ known.args.height = omega in
+    let hmax : known.outer.max_hiz ≡ rect_max known.args.hiz_buf.now known.args.base_off known.args.pitch known.args.width known.args.height =
+        grind only (yeq, known.outer.invariant.1) in
+    ( grind only (hmax)
+    , λ ht y x hy hx.
+        let hge = rect_max_ge known.args.hiz_buf.now known.args.base_off known.args.pitch known.args.width known.args.height y x hy hx in
+        grind only (ht, hmax, hge)
+    )

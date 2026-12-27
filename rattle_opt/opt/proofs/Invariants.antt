@@ -1,0 +1,48 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from Rattle.embergl_opt.specs use col_max_rows, col_min_rows
+from Rattle.embergl_opt.crate.given use
+    hiz_tile_max_u16_opt-given, hiz_tile_max_u8_opt-given,
+    hiz_tile_min_u16_opt-given, hiz_tile_min_u8_opt-given
+
+abbrev pub hiz_tile_min_u8_opt {𝓁} : hiz_tile_min_u8_opt-given {𝓁, _}
+hiz_tile_min_u8_opt = record {
+  rows = λ now.
+      (1 ≤ now.r)
+      × (now.r ≤ 16)
+      × ((c : ℕ) → c < 16 → get_or now.acc c 0 ≡ col_min_rows now.zbuf.now now.base_off now.pitch c (now.r - 1));
+  rows-measure = λ now. 16 - now.r;
+}
+
+abbrev pub hiz_tile_max_u8_opt {𝓁} : hiz_tile_max_u8_opt-given {𝓁, _}
+hiz_tile_max_u8_opt = record {
+  rows = λ now.
+      (1 ≤ now.r)
+      × (now.r ≤ 16)
+      × ((c : ℕ) → c < 16 → get_or now.acc c 0 ≡ col_max_rows now.zbuf.now now.base_off now.pitch c (now.r - 1));
+  rows-measure = λ now. 16 - now.r;
+}
+
+abbrev pub hiz_tile_min_u16_opt {𝓁} : hiz_tile_min_u16_opt-given {𝓁, _}
+hiz_tile_min_u16_opt = record {
+  rows = λ now.
+      (1 ≤ now.r)
+      × (now.r ≤ 16)
+      × ((c : ℕ) → c < 8 → get_or now.acc0 c 0 ≡ col_min_rows now.zbuf.now now.base_off now.pitch c (now.r - 1))
+      × ((c : ℕ) → c < 8 → get_or now.acc1 c 0 ≡ col_min_rows now.zbuf.now now.base_off now.pitch (8 + c) (now.r - 1));
+  rows-measure = λ now. 16 - now.r;
+}
+
+abbrev pub hiz_tile_max_u16_opt {𝓁} : hiz_tile_max_u16_opt-given {𝓁, _}
+hiz_tile_max_u16_opt = record {
+  rows = λ now.
+      (1 ≤ now.r)
+      × (now.r ≤ 16)
+      × ((c : ℕ) → c < 8 → get_or now.acc0 c 0 ≡ col_max_rows now.zbuf.now now.base_off now.pitch c (now.r - 1))
+      × ((c : ℕ) → c < 8 → get_or now.acc1 c 0 ≡ col_max_rows now.zbuf.now now.base_off now.pitch (8 + c) (now.r - 1));
+  rows-measure = λ now. 16 - now.r;
+}

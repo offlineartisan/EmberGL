@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI FFI bridge exporting proved EmberGL Hi-Z kernels (scalar base & SIMD opt).
+
+use embergl_base::{
+    hiz_cull_max_base, hiz_cull_min_base,
+    hiz_tile_max_u16_base, hiz_tile_max_u8_base,
+    hiz_tile_min_u16_base, hiz_tile_min_u8_base,
+};
+use embergl_opt::{
+    hiz_tile_max_u16_opt, hiz_tile_max_u8_opt,
+    hiz_tile_min_u16_opt, hiz_tile_min_u8_opt,
+};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn embergl_hiz_tile_min_u8_base(zbuf: &[u8], base_off: usize, pitch: usize) -> u16
+    requires { (16 ≤ pitch) × (pitch ≤ 4096) × (base_off + 15 * pitch + 16 ≤ length zbuf.now) }
+{
+    hiz_tile_min_u8_base(zbuf, base_off, pitch)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn embergl_hiz_tile_max_u8_base(zbuf: &[u8], base_off: usize, pitch: usize) -> u16
+    requires { (16 ≤ pitch) × (pitch ≤ 4096) × (base_off + 15 * pitch + 16 ≤ length zbuf.now) }
+{
+    hiz_tile_max_u8_base(zbuf, base_off, pitch)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn embergl_hiz_tile_min_u16_base(zbuf: &[u16], base_off: usize, pitch: usize) -> u16
+    requires { (16 ≤ pitch) × (pitch ≤ 4096) × (base_off + 15 * pitch + 16 ≤ length zbuf.now) }
+{
+    hiz_tile_min_u16_base(zbuf, base_off, pitch)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn embergl_hiz_tile_max_u16_base(zbuf: &[u16], base_off: usize, pitch: usize) -> u16
+    requires { (16 ≤ pitch) × (pitch ≤ 4096) × (base_off + 15 * pitch + 16 ≤ length zbuf.now) }
+{
+    hiz_tile_max_u16_base(zbuf, base_off, pitch)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn embergl_hiz_tile_min_u8_opt(zbuf: &[u8], base_off: usize, pitch: usize) -> u16
+    requires { (16 ≤ pitch) × (pitch ≤ 4096) × (base_off + 15 * pitch + 16 ≤ length zbuf.now) }
+{
+    hiz_tile_min_u8_opt(zbuf, base_off, pitch)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn embergl_hiz_tile_max_u8_opt(zbuf: &[u8], base_off: usize, pitch: usize) -> u16
+    requires { (16 ≤ pitch) × (pitch ≤ 4096) × (base_off + 15 * pitch + 16 ≤ length zbuf.now) }
+{
+    hiz_tile_max_u8_opt(zbuf, base_off, pitch)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn embergl_hiz_tile_min_u16_opt(zbuf: &[u16], base_off: usize, pitch: usize) -> u16
+    requires { (16 ≤ pitch) × (pitch ≤ 4096) × (base_off + 15 * pitch + 16 ≤ length zbuf.now) }
+{
+    hiz_tile_min_u16_opt(zbuf, base_off, pitch)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn embergl_hiz_tile_max_u16_opt(zbuf: &[u16], base_off: usize, pitch: usize) -> u16
+    requires { (16 ≤ pitch) × (pitch ≤ 4096) × (base_off + 15 * pitch + 16 ≤ length zbuf.now) }
+{
+    hiz_tile_max_u16_opt(zbuf, base_off, pitch)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn embergl_hiz_cull_min_base(
+    hiz_buf: &[u16],
+    base_off: usize,
+    width: usize,
+    height: usize,
+    pitch: usize,
+    cluster_maxz: u16,
+) -> u8
+    requires {
+        (0 < width) × (0 < height) × (width ≤ pitch) × (pitch ≤ 256) × (height ≤ 256)
+        × (base_off + height * pitch ≤ length hiz_buf.now)
+    }
+{
+    if hiz_cull_min_base(hiz_buf, base_off, width, height, pitch, cluster_maxz) { 1 } else { 0 }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn embergl_hiz_cull_max_base(
+    hiz_buf: &[u16],
+    base_off: usize,
+    width: usize,
+    height: usize,
+    pitch: usize,
+    cluster_minz: u16,
+) -> u8
+    requires {
+        (0 < width) × (0 < height) × (width ≤ pitch) × (pitch ≤ 256) × (height ≤ 256)
+        × (base_off + height * pitch ≤ length hiz_buf.now)
+    }
+{
+    if hiz_cull_max_base(hiz_buf, base_off, width, height, pitch, cluster_minz) { 1 } else { 0 }
+}

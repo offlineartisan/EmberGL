@@ -1,0 +1,78 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, eqb, length, max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from Rattle.embergl_base.specs use
+    rect_max, rect_min, rect_row_max, rect_row_min, tile_max_rows, tile_min_rows
+from Rattle.embergl_base.crate.given use
+    hiz_cull_max_base-given, hiz_cull_min_base-given,
+    hiz_tile_max_u16_base-given, hiz_tile_max_u8_base-given,
+    hiz_tile_min_u16_base-given, hiz_tile_min_u8_base-given
+
+abbrev pub hiz_tile_min_u8_base {𝓁} : hiz_tile_min_u8_base-given {𝓁, _}
+hiz_tile_min_u8_base = record {
+  rows = λ now.
+      (now.r ≤ 16)
+      × (now.r ≡ 0 → now.tile_minz ≡ get_or now.zbuf.now now.base_off 0)
+      × (0 < now.r → now.tile_minz ≡ tile_min_rows now.zbuf.now now.base_off now.pitch (now.r - 1));
+  rows-measure = λ now. 16 - now.r;
+}
+
+abbrev pub hiz_tile_max_u8_base {𝓁} : hiz_tile_max_u8_base-given {𝓁, _}
+hiz_tile_max_u8_base = record {
+  rows = λ now.
+      (now.r ≤ 16)
+      × (now.r ≡ 0 → now.tile_maxz ≡ 0)
+      × (0 < now.r → now.tile_maxz ≡ tile_max_rows now.zbuf.now now.base_off now.pitch (now.r - 1));
+  rows-measure = λ now. 16 - now.r;
+}
+
+abbrev pub hiz_tile_min_u16_base {𝓁} : hiz_tile_min_u16_base-given {𝓁, _}
+hiz_tile_min_u16_base = record {
+  rows = λ now.
+      (now.r ≤ 16)
+      × (now.r ≡ 0 → now.tile_minz ≡ get_or now.zbuf.now now.base_off 0)
+      × (0 < now.r → now.tile_minz ≡ tile_min_rows now.zbuf.now now.base_off now.pitch (now.r - 1));
+  rows-measure = λ now. 16 - now.r;
+}
+
+abbrev pub hiz_tile_max_u16_base {𝓁} : hiz_tile_max_u16_base-given {𝓁, _}
+hiz_tile_max_u16_base = record {
+  rows = λ now.
+      (now.r ≤ 16)
+      × (now.r ≡ 0 → now.tile_maxz ≡ 0)
+      × (0 < now.r → now.tile_maxz ≡ tile_max_rows now.zbuf.now now.base_off now.pitch (now.r - 1));
+  rows-measure = λ now. 16 - now.r;
+}
+
+abbrev pub hiz_cull_min_base {𝓁} : hiz_cull_min_base-given {𝓁, _}
+hiz_cull_min_base = record {
+  outer = λ now.
+      (now.y ≤ now.height)
+      × (now.min_hiz ≡ rect_min now.hiz_buf.now now.base_off now.pitch now.width now.y);
+  outer-measure = λ now. now.height - now.y;
+  inner = λ now.
+      (now.x ≤ now.width)
+      × (now.row ≡ now.base_off + now.y * now.pitch)
+      × (now.min_hiz ≡ min (rect_min now.hiz_buf.now now.base_off now.pitch now.width now.y)
+                           (rect_row_min now.hiz_buf.now now.row now.x));
+  inner-measure = λ now. now.width - now.x;
+}
+
+abbrev pub hiz_cull_max_base {𝓁} : hiz_cull_max_base-given {𝓁, _}
+hiz_cull_max_base = record {
+  outer = λ now.
+      (now.y ≤ now.height)
+      × (now.max_hiz ≡ rect_max now.hiz_buf.now now.base_off now.pitch now.width now.y);
+  outer-measure = λ now. now.height - now.y;
+  inner = λ now.
+      (now.x ≤ now.width)
+      × (now.row ≡ now.base_off + now.y * now.pitch)
+      × (now.max_hiz ≡ max (rect_max now.hiz_buf.now now.base_off now.pitch now.width now.y)
+                           (rect_row_max now.hiz_buf.now now.row now.x));
+  inner-measure = λ now. now.width - now.x;
+}

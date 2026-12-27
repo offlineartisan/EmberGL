@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Proved `#![total]` Regime A SIMD (`u8x16` / `u16x8`) 16x16 Hi-Z tile
+//! min/max reductions for EmberGL, proved bit-exact equal to `embergl_base`.
+
+use core::simd::prelude::*;
+use dsp_core::load_u8x16;
+
+ghost { from native.List use get_or };
+
+/// SIMD `u8x16` 16x16 `u8` depth tile minimum reduction -> `(tile_minz as u16) << 8`.
+#[inline(never)]
+pub fn hiz_tile_min_u8_opt(zbuf: &[u8], base_off: usize, pitch: usize) -> u16
+    requires {
+        (16 ≤ pitch)
+        × (pitch ≤ 4096)
+        × (base_off + 15 * pitch + 16 ≤ length zbuf.now)
+    }
+    ensures {
+        result ≡ specs.tile16x16_min zbuf.now base_off pitch * 256
+    }
+{
+    let mut acc: u8x16 = load_u8x16(zbuf, base_off);
+    let mut r: usize = 1;
+    'rows: while r < 16 {
+        let v: u8x16 = load_u8x16(zbuf, base_off + r * pitch);
+        acc = acc.simd_min(v);
+        r += 1;
+    }
+    let tile_minz: u8 = acc.reduce_min();
+    (tile_minz as u16) << 8
+}
+
+/// SIMD `u8x16` 16x16 `u8` depth tile maximum reduction -> `(tile_maxz as u16) << 8`.
+#[inline(never)]
+pub fn hiz_tile_max_u8_opt(zbuf: &[u8], base_off: usize, pitch: usize) -> u16
+    requires {
+        (16 ≤ pitch)
+        × (pitch ≤ 4096)
+        × (base_off + 15 * pitch + 16 ≤ length zbuf.now)
+    }
+    ensures {
+        result ≡ specs.tile16x16_max zbuf.now base_off pitch * 256
+    }
+{
+    let mut acc: u8x16 = load_u8x16(zbuf, base_off);
+    let mut r: usize = 1;
+    'rows: while r < 16 {
+        let v: u8x16 = load_u8x16(zbuf, base_off + r * pitch);
+        acc = acc.simd_max(v);
+        r += 1;
+    }
+    let tile_maxz: u8 = acc.reduce_max();
+    (tile_maxz as u16) << 8
+}
+
+/// SIMD `u16x8` (two 8-lane vectors) 16x16 `u16` depth tile minimum reduction.
+#[inline(never)]
+pub fn hiz_tile_min_u16_opt(zbuf: &[u16], base_off: usize, pitch: usize) -> u16
+    requires {
+        (16 ≤ pitch)
+        × (pitch ≤ 4096)
+        × (base_off + 15 * pitch + 16 ≤ length zbuf.now)
+    }
+    ensures {
+        result ≡ specs.tile16x16_min zbuf.now base_off pitch
+    }
+{
+    let row0 = zbuf.split_at(base_off).1;
+    let mut acc0: u16x8 = u16x8::from_slice(row0);
+    let mut acc1: u16x8 = u16x8::from_slice(row0.split_at(8).1);
+    let mut r: usize = 1;
+    'rows: while r < 16 {
+        let rs = zbuf.split_at(base_off + r * pitch).1;
+        let v0: u16x8 = u16x8::from_slice(rs);
+        let v1: u16x8 = u16x8::from_slice(rs.split_at(8).1);
+        acc0 = acc0.simd_min(v0);
+        acc1 = acc1.simd_min(v1);
+        r += 1;
+    }
+    acc0.simd_min(acc1).reduce_min()
+}
+
+/// SIMD `u16x8` (two 8-lane vectors) 16x16 `u16` depth tile maximum reduction.
+#[inline(never)]
+pub fn hiz_tile_max_u16_opt(zbuf: &[u16], base_off: usize, pitch: usize) -> u16
+    requires {
+        (16 ≤ pitch)
+        × (pitch ≤ 4096)
+        × (base_off + 15 * pitch + 16 ≤ length zbuf.now)
+    }
+    ensures {
+        result ≡ specs.tile16x16_max zbuf.now base_off pitch
+    }
+{
+    let row0 = zbuf.split_at(base_off).1;
+    let mut acc0: u16x8 = u16x8::from_slice(row0);
+    let mut acc1: u16x8 = u16x8::from_slice(row0.split_at(8).1);
+    let mut r: usize = 1;
+    'rows: while r < 16 {
+        let rs = zbuf.split_at(base_off + r * pitch).1;
+        let v0: u16x8 = u16x8::from_slice(rs);
+        let v1: u16x8 = u16x8::from_slice(rs.split_at(8).1);
+        acc0 = acc0.simd_max(v0);
+        acc1 = acc1.simd_max(v1);
+        r += 1;
+    }
+    acc0.simd_max(acc1).reduce_max()
+}
+
+#[test]
+fn test_hiz_opt_matches_base()
+    panics_only_if { ⊤ }
+{
+    let mut tile8: [u8; 256] = [191; 256];
+    tile8[255] = 153;
+    tile8[13] = 220;
+    let b8_min = embergl_base::hiz_tile_min_u8_base(&tile8, 0, 16);
+    let o8_min = hiz_tile_min_u8_opt(&tile8, 0, 16);
+    let b8_max = embergl_base::hiz_tile_max_u8_base(&tile8, 0, 16);
+    let o8_max = hiz_tile_max_u8_opt(&tile8, 0, 16);
+    assert!(b8_min == o8_min);
+    assert!(b8_max == o8_max);
+
+    let mut tile16: [u16; 256] = [49151; 256];
+    tile16[17] = 39321;
+    tile16[240] = 60000;
+    let b16_min = embergl_base::hiz_tile_min_u16_base(&tile16, 0, 16);
+    let o16_min = hiz_tile_min_u16_opt(&tile16, 0, 16);
+    let b16_max = embergl_base::hiz_tile_max_u16_base(&tile16, 0, 16);
+    let o16_max = hiz_tile_max_u16_opt(&tile16, 0, 16);
+    assert!(b16_min == o16_min);
+    assert!(b16_max == o16_max);
+}

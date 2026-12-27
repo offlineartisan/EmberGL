@@ -1,0 +1,384 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, length, max, min, refl, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.List use foldl
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
+from Rattle.core.specs.Lemmas.Numbers.Simd use lanes
+from Rattle.dsp_core.specs.Lemmas.IntSimdLanes use
+    list_eq_8, max16_congr, max16_u8_fold, max_left_assoc_4, max_pair_8_eq,
+    min16_congr, min16_u8_fold, min_left_assoc_4, min_pair_8_eq
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use u_bin_lane
+from native.List use elements, get_or, lengths
+from std.Path use ap, sym, ◌∙◌
+from Rattle.embergl_opt.specs use
+    col_max_rows, col_min_rows, max16_fn, min16_fn,
+    row16_max, row16_min, tile16x16_max, tile16x16_min, tile_max_rows, tile_min_rows
+from Rattle.embergl_opt.crate.needs use
+    hiz_tile_min_u8_opt-rows-preserved-goal,
+    hiz_tile_min_u8_opt-returns-goal,
+    hiz_tile_max_u8_opt-rows-preserved-goal,
+    hiz_tile_max_u8_opt-returns-goal,
+    hiz_tile_min_u16_opt-rows-preserved-goal,
+    hiz_tile_min_u16_opt-returns-goal,
+    hiz_tile_max_u16_opt-rows-preserved-goal,
+    hiz_tile_max_u16_opt-returns-goal
+
+-- ============================================================================
+-- Transpose equivalence: vertical SIMD column reduction ≡ row-wise tile spec
+-- ============================================================================
+
+min_split_16 :
+    (f : ℕ → ℕ)
+    → min16_fn f
+      ≡ min (min (min (min (min (min (min (min (f 0) (f 1)) (f 2)) (f 3)) (f 4)) (f 5)) (f 6)) (f 7))
+            (min (min (min (min (min (min (min (f 8) (f 9)) (f 10)) (f 11)) (f 12)) (f 13)) (f 14)) (f 15))
+min_split_16 f =
+    let a = min (min (min (min (min (min (min (f 0) (f 1)) (f 2)) (f 3)) (f 4)) (f 5)) (f 6)) (f 7) in
+    let b0 = min (min (min (f 8) (f 9)) (f 10)) (f 11) in
+    let b1 = min (min (min (f 12) (f 13)) (f 14)) (f 15) in
+    let h1 = min_left_assoc_4 a (f 8) (f 9) (f 10) (f 11) in
+    let h2 = min_left_assoc_4 (min (min (min (min a (f 8)) (f 9)) (f 10)) (f 11)) (f 12) (f 13) (f 14) (f 15) in
+    let h3 = min_left_assoc_4 b0 (f 12) (f 13) (f 14) (f 15) in
+    let h4 : min (min a b0) b1 ≡ min a (min b0 b1) = omega in
+    grind only (h1, h2, h3, h4)
+
+max_split_16 :
+    (f : ℕ → ℕ)
+    → max16_fn f
+      ≡ max (max (max (max (max (max (max (max (f 0) (f 1)) (f 2)) (f 3)) (f 4)) (f 5)) (f 6)) (f 7))
+            (max (max (max (max (max (max (max (f 8) (f 9)) (f 10)) (f 11)) (f 12)) (f 13)) (f 14)) (f 15))
+max_split_16 f =
+    let a = max (max (max (max (max (max (max (f 0) (f 1)) (f 2)) (f 3)) (f 4)) (f 5)) (f 6)) (f 7) in
+    let b0 = max (max (max (f 8) (f 9)) (f 10)) (f 11) in
+    let b1 = max (max (max (f 12) (f 13)) (f 14)) (f 15) in
+    let h1 = max_left_assoc_4 a (f 8) (f 9) (f 10) (f 11) in
+    let h2 = max_left_assoc_4 (max (max (max (max a (f 8)) (f 9)) (f 10)) (f 11)) (f 12) (f 13) (f 14) (f 15) in
+    let h3 = max_left_assoc_4 b0 (f 12) (f 13) (f 14) (f 15) in
+    let h4 : max (max a b0) b1 ≡ max a (max b0 b1) = omega in
+    grind only (h1, h2, h3, h4)
+
+min_pair_8_split :
+    (f g : ℕ → ℕ) (off : ℕ)
+    → min (min (min (min (min (min (min (min (f off) (g off)) (min (f (off + 1)) (g (off + 1))))
+          (min (f (off + 2)) (g (off + 2)))) (min (f (off + 3)) (g (off + 3))))
+          (min (f (off + 4)) (g (off + 4)))) (min (f (off + 5)) (g (off + 5))))
+          (min (f (off + 6)) (g (off + 6)))) (min (f (off + 7)) (g (off + 7)))
+      ≡ min (min (min (min (min (min (min (min (f off) (f (off + 1))) (f (off + 2))) (f (off + 3)))
+              (f (off + 4))) (f (off + 5))) (f (off + 6))) (f (off + 7)))
+            (min (min (min (min (min (min (min (g off) (g (off + 1))) (g (off + 2))) (g (off + 3)))
+              (g (off + 4))) (g (off + 5))) (g (off + 6))) (g (off + 7)))
+min_pair_8_split f g off =
+    let p = min_pair_8_eq
+        (f off) (f (off + 1)) (f (off + 2)) (f (off + 3)) (f (off + 4)) (f (off + 5)) (f (off + 6)) (f (off + 7))
+        (g off) (g (off + 1)) (g (off + 2)) (g (off + 3)) (g (off + 4)) (g (off + 5)) (g (off + 6)) (g (off + 7)) in
+    let s = min_split_16 (λ c.
+        min (f off) (f (off + 1))) in
+    let fa = min (min (min (min (min (min (min (f off) (f (off + 1))) (f (off + 2))) (f (off + 3)))
+                  (f (off + 4))) (f (off + 5))) (f (off + 6))) (f (off + 7)) in
+    let g0 = min (min (min (g off) (g (off + 1))) (g (off + 2))) (g (off + 3)) in
+    let g1 = min (min (min (g (off + 4)) (g (off + 5))) (g (off + 6))) (g (off + 7)) in
+    let h1 = min_left_assoc_4 fa (g off) (g (off + 1)) (g (off + 2)) (g (off + 3)) in
+    let h2 = min_left_assoc_4 (min (min (min (min fa (g off)) (g (off + 1))) (g (off + 2))) (g (off + 3)))
+                              (g (off + 4)) (g (off + 5)) (g (off + 6)) (g (off + 7)) in
+    let h3 = min_left_assoc_4 g0 (g (off + 4)) (g (off + 5)) (g (off + 6)) (g (off + 7)) in
+    let h4 : min (min fa g0) g1 ≡ min fa (min g0 g1) = omega in
+    grind only (p, h1, h2, h3, h4)
+
+max_pair_8_split :
+    (f g : ℕ → ℕ) (off : ℕ)
+    → max (max (max (max (max (max (max (max (f off) (g off)) (max (f (off + 1)) (g (off + 1))))
+          (max (f (off + 2)) (g (off + 2)))) (max (f (off + 3)) (g (off + 3))))
+          (max (f (off + 4)) (g (off + 4)))) (max (f (off + 5)) (g (off + 5))))
+          (max (f (off + 6)) (g (off + 6)))) (max (f (off + 7)) (g (off + 7)))
+      ≡ max (max (max (max (max (max (max (max (f off) (f (off + 1))) (f (off + 2))) (f (off + 3)))
+              (f (off + 4))) (f (off + 5))) (f (off + 6))) (f (off + 7)))
+            (max (max (max (max (max (max (max (g off) (g (off + 1))) (g (off + 2))) (g (off + 3)))
+              (g (off + 4))) (g (off + 5))) (g (off + 6))) (g (off + 7)))
+max_pair_8_split f g off =
+    let p = max_pair_8_eq
+        (f off) (f (off + 1)) (f (off + 2)) (f (off + 3)) (f (off + 4)) (f (off + 5)) (f (off + 6)) (f (off + 7))
+        (g off) (g (off + 1)) (g (off + 2)) (g (off + 3)) (g (off + 4)) (g (off + 5)) (g (off + 6)) (g (off + 7)) in
+    let fa = max (max (max (max (max (max (max (f off) (f (off + 1))) (f (off + 2))) (f (off + 3)))
+                  (f (off + 4))) (f (off + 5))) (f (off + 6))) (f (off + 7)) in
+    let g0 = max (max (max (g off) (g (off + 1))) (g (off + 2))) (g (off + 3)) in
+    let g1 = max (max (max (g (off + 4)) (g (off + 5))) (g (off + 6))) (g (off + 7)) in
+    let h1 = max_left_assoc_4 fa (g off) (g (off + 1)) (g (off + 2)) (g (off + 3)) in
+    let h2 = max_left_assoc_4 (max (max (max (max fa (g off)) (g (off + 1))) (g (off + 2))) (g (off + 3)))
+                              (g (off + 4)) (g (off + 5)) (g (off + 6)) (g (off + 7)) in
+    let h3 = max_left_assoc_4 g0 (g (off + 4)) (g (off + 5)) (g (off + 6)) (g (off + 7)) in
+    let h4 : max (max fa g0) g1 ≡ max fa (max g0 g1) = omega in
+    grind only (p, h1, h2, h3, h4)
+
+min16_pair_fn :
+    (f g : ℕ → ℕ)
+    → min16_fn (λ c. min (f c) (g c)) ≡ min (min16_fn f) (min16_fn g)
+min16_pair_fn f g =
+    let sfg = min_split_16 (λ c. min (f c) (g c)) in
+    let sf = min_split_16 f in
+    let sg = min_split_16 g in
+    let lo = min_pair_8_split f g 0 in
+    let hi = min_pair_8_split f g 8 in
+    let fl = min (min (min (min (min (min (min (f 0) (f 1)) (f 2)) (f 3)) (f 4)) (f 5)) (f 6)) (f 7) in
+    let fh = min (min (min (min (min (min (min (f 8) (f 9)) (f 10)) (f 11)) (f 12)) (f 13)) (f 14)) (f 15) in
+    let gl = min (min (min (min (min (min (min (g 0) (g 1)) (g 2)) (g 3)) (g 4)) (g 5)) (g 6)) (g 7) in
+    let gh = min (min (min (min (min (min (min (g 8) (g 9)) (g 10)) (g 11)) (g 12)) (g 13)) (g 14)) (g 15) in
+    let sw : min (min fl gl) (min fh gh) ≡ min (min fl fh) (min gl gh) = omega in
+    grind only (sfg, sf, sg, lo, hi, sw)
+
+max16_pair_fn :
+    (f g : ℕ → ℕ)
+    → max16_fn (λ c. max (f c) (g c)) ≡ max (max16_fn f) (max16_fn g)
+max16_pair_fn f g =
+    let sfg = max_split_16 (λ c. max (f c) (g c)) in
+    let sf = max_split_16 f in
+    let sg = max_split_16 g in
+    let lo = max_pair_8_split f g 0 in
+    let hi = max_pair_8_split f g 8 in
+    let fl = max (max (max (max (max (max (max (f 0) (f 1)) (f 2)) (f 3)) (f 4)) (f 5)) (f 6)) (f 7) in
+    let fh = max (max (max (max (max (max (max (f 8) (f 9)) (f 10)) (f 11)) (f 12)) (f 13)) (f 14)) (f 15) in
+    let gl = max (max (max (max (max (max (max (g 0) (g 1)) (g 2)) (g 3)) (g 4)) (g 5)) (g 6)) (g 7) in
+    let gh = max (max (max (max (max (max (max (g 8) (g 9)) (g 10)) (g 11)) (g 12)) (g 13)) (g 14)) (g 15) in
+    let sw : max (max fl gl) (max fh gh) ≡ max (max fl fh) (max gl gh) = omega in
+    grind only (sfg, sf, sg, lo, hi, sw)
+
+min16_cols_eq_tile_min :
+    (zbuf : List ℕ) (base_off pitch k : ℕ)
+    → min16_fn (λ c. col_min_rows zbuf base_off pitch c k) ≡ tile_min_rows zbuf base_off pitch k
+min16_cols_eq_tile_min zbuf base_off pitch zero =
+    let e0 : base_off + 0 ≡ base_off = omega in
+    grind only (e0)
+min16_cols_eq_tile_min zbuf base_off pitch (suc k) =
+    let ih = min16_cols_eq_tile_min zbuf base_off pitch k in
+    let hp = min16_pair_fn
+        (λ c. col_min_rows zbuf base_off pitch c k)
+        (λ c. get_or zbuf (base_off + suc k * pitch + c) 0) in
+    let e0 : base_off + suc k * pitch + 0 ≡ base_off + suc k * pitch = omega in
+    grind only (ih, hp, e0)
+
+max16_cols_eq_tile_max :
+    (zbuf : List ℕ) (base_off pitch k : ℕ)
+    → max16_fn (λ c. col_max_rows zbuf base_off pitch c k) ≡ tile_max_rows zbuf base_off pitch k
+max16_cols_eq_tile_max zbuf base_off pitch zero =
+    let e0 : base_off + 0 ≡ base_off = omega in
+    grind only (e0)
+max16_cols_eq_tile_max zbuf base_off pitch (suc k) =
+    let ih = max16_cols_eq_tile_max zbuf base_off pitch k in
+    let hp = max16_pair_fn
+        (λ c. col_max_rows zbuf base_off pitch c k)
+        (λ c. get_or zbuf (base_off + suc k * pitch + c) 0) in
+    let e0 : base_off + suc k * pitch + 0 ≡ base_off + suc k * pitch = omega in
+    grind only (ih, hp, e0)
+
+pub ruleset default_tactic = (auto, with_elements, with_powers, elements, lengths, lanes)
+
+-- ============================================================================
+-- 1. u8x16 SIMD 16x16 min / max proofs
+-- ============================================================================
+
+pub hiz_tile_min_u8_opt-rows-preserved {𝓁} : hiz_tile_min_u8_opt-rows-preserved-goal {𝓁}
+hiz_tile_min_u8_opt-rows-preserved known =
+    ( omega
+    , omega
+    , λ c hc.
+        let prev = known.rows.invariant.2 c hc in
+        let vl = known.load_u8x16-v.ensures.value c hc in
+        let lane = u_bin_lane min known.rows.acc known.load_u8x16-v.result known.simd_min-acc.result c
+            known.simd_min-acc.ensures.value omega omega in
+        let rsuc : known.rows.r ≡ suc (known.rows.r - 1) = omega in
+        let eqr : known.r.result - 1 ≡ known.rows.r = omega in
+        let step : col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch c known.rows.r
+                   ≡ min (col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch c (known.rows.r - 1))
+                         (get_or known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch + c) 0) =
+            ap (col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch c) rsuc
+            ∙ ap (λ k. min (col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch c (known.rows.r - 1))
+                           (get_or known.args.zbuf.now (known.args.base_off + k * known.args.pitch + c) 0)) (sym rsuc) in
+        grind only (lane, prev, vl, eqr, step)
+    )
+
+pub hiz_tile_min_u8_opt-returns {𝓁} : hiz_tile_min_u8_opt-returns-goal {𝓁}
+hiz_tile_min_u8_opt-returns known =
+    let e15 : known.rows.r - 1 ≡ 15 = omega in
+    let lane_eq : (c : ℕ) → c < 16 → get_or known.rows.acc c 0 ≡ col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch c 15 =
+        λ c hc. grind only (known.rows.invariant.2 c hc, e15) in
+    let a0_lt : get_or known.rows.acc 0 0 < 256 =
+        grind (with_elements, known.ranges-rows.acc-length) in
+    let fmin = min16_u8_fold known.rows.acc known.ranges-rows.acc-length a0_lt in
+    let hc = min16_congr _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        (lane_eq 0 omega) (lane_eq 1 omega) (lane_eq 2 omega) (lane_eq 3 omega)
+        (lane_eq 4 omega) (lane_eq 5 omega) (lane_eq 6 omega) (lane_eq 7 omega)
+        (lane_eq 8 omega) (lane_eq 9 omega) (lane_eq 10 omega) (lane_eq 11 omega)
+        (lane_eq 12 omega) (lane_eq 13 omega) (lane_eq 14 omega) (lane_eq 15 omega) in
+    let ht = min16_cols_eq_tile_min known.args.zbuf.now known.args.base_off known.args.pitch 15 in
+    let hmin : known.reduce_min-tile_minz.result ≡ tile16x16_min known.args.zbuf.now known.args.base_off known.args.pitch =
+        known.reduce_min-tile_minz.ensures.value ∙ fmin ∙ hc ∙ ht in
+    grind (with_powers, hmin, known.reduce_min-tile_minz.range)
+
+pub hiz_tile_max_u8_opt-rows-preserved {𝓁} : hiz_tile_max_u8_opt-rows-preserved-goal {𝓁}
+hiz_tile_max_u8_opt-rows-preserved known =
+    ( omega
+    , omega
+    , λ c hc.
+        let prev = known.rows.invariant.2 c hc in
+        let vl = known.load_u8x16-v.ensures.value c hc in
+        let lane = u_bin_lane max known.rows.acc known.load_u8x16-v.result known.simd_max-acc.result c
+            known.simd_max-acc.ensures.value omega omega in
+        let rsuc : known.rows.r ≡ suc (known.rows.r - 1) = omega in
+        let eqr : known.r.result - 1 ≡ known.rows.r = omega in
+        let step : col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch c known.rows.r
+                   ≡ max (col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch c (known.rows.r - 1))
+                         (get_or known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch + c) 0) =
+            ap (col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch c) rsuc
+            ∙ ap (λ k. max (col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch c (known.rows.r - 1))
+                           (get_or known.args.zbuf.now (known.args.base_off + k * known.args.pitch + c) 0)) (sym rsuc) in
+        grind only (lane, prev, vl, eqr, step)
+    )
+
+pub hiz_tile_max_u8_opt-returns {𝓁} : hiz_tile_max_u8_opt-returns-goal {𝓁}
+hiz_tile_max_u8_opt-returns known =
+    let e15 : known.rows.r - 1 ≡ 15 = omega in
+    let lane_eq : (c : ℕ) → c < 16 → get_or known.rows.acc c 0 ≡ col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch c 15 =
+        λ c hc. grind only (known.rows.invariant.2 c hc, e15) in
+    let fmax = max16_u8_fold known.rows.acc known.ranges-rows.acc-length in
+    let hc = max16_congr _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        (lane_eq 0 omega) (lane_eq 1 omega) (lane_eq 2 omega) (lane_eq 3 omega)
+        (lane_eq 4 omega) (lane_eq 5 omega) (lane_eq 6 omega) (lane_eq 7 omega)
+        (lane_eq 8 omega) (lane_eq 9 omega) (lane_eq 10 omega) (lane_eq 11 omega)
+        (lane_eq 12 omega) (lane_eq 13 omega) (lane_eq 14 omega) (lane_eq 15 omega) in
+    let ht = max16_cols_eq_tile_max known.args.zbuf.now known.args.base_off known.args.pitch 15 in
+    let hmax : known.reduce_max-tile_maxz.result ≡ tile16x16_max known.args.zbuf.now known.args.base_off known.args.pitch =
+        known.reduce_max-tile_maxz.ensures.value ∙ fmax ∙ hc ∙ ht in
+    grind (with_powers, hmax, known.reduce_max-tile_maxz.range)
+
+-- ============================================================================
+-- 2. u16x8 SIMD 16x16 min / max proofs
+-- ============================================================================
+
+pub hiz_tile_min_u16_opt-rows-preserved {𝓁} : hiz_tile_min_u16_opt-rows-preserved-goal {𝓁}
+hiz_tile_min_u16_opt-rows-preserved known =
+    let v0_at : (c : ℕ) → c < 8 → get_or known.from_slice-v0.result c 0 ≡ get_or known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch + c) 0 =
+        λ c hc. grind (elements, lengths, known.split_at-rs.ensures.rest, known.from_slice-v0.ensures.value, hc) in
+    let v1_at : (c : ℕ) → c < 8 → get_or known.from_slice-v1.result c 0 ≡ get_or known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch + (8 + c)) 0 =
+        λ c hc. grind (elements, lengths, known.split_at-rs.ensures.rest, known.split_at.ensures.rest, known.from_slice-v1.ensures.value, hc) in
+    let rsuc : known.rows.r ≡ suc (known.rows.r - 1) = omega in
+    let eqr : known.r.result - 1 ≡ known.rows.r = omega in
+    ( omega
+    , omega
+    , λ c hc.
+        let prev = known.rows.invariant.2 c hc in
+        let vl = v0_at c hc in
+        let lane = u_bin_lane min known.rows.acc0 known.from_slice-v0.result known.simd_min-acc0.result c
+            known.simd_min-acc0.ensures.value omega omega in
+        let step : col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch c known.rows.r
+                   ≡ min (col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch c (known.rows.r - 1))
+                         (get_or known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch + c) 0) =
+            ap (col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch c) rsuc
+            ∙ ap (λ k. min (col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch c (known.rows.r - 1))
+                           (get_or known.args.zbuf.now (known.args.base_off + k * known.args.pitch + c) 0)) (sym rsuc) in
+        grind only (lane, prev, vl, eqr, step)
+    , λ c hc.
+        let prev = known.rows.invariant.3 c hc in
+        let vl = v1_at c hc in
+        let lane = u_bin_lane min known.rows.acc1 known.from_slice-v1.result known.simd_min-acc1.result c
+            known.simd_min-acc1.ensures.value omega omega in
+        let step : col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch (8 + c) known.rows.r
+                   ≡ min (col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch (8 + c) (known.rows.r - 1))
+                         (get_or known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch + (8 + c)) 0) =
+            ap (col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch (8 + c)) rsuc
+            ∙ ap (λ k. min (col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch (8 + c) (known.rows.r - 1))
+                           (get_or known.args.zbuf.now (known.args.base_off + k * known.args.pitch + (8 + c)) 0)) (sym rsuc) in
+        grind only (lane, prev, vl, eqr, step)
+    )
+
+pub hiz_tile_min_u16_opt-returns {𝓁} : hiz_tile_min_u16_opt-returns-goal {𝓁}
+hiz_tile_min_u16_opt-returns known =
+    let e15 : known.rows.r - 1 ≡ 15 = omega in
+    let l0 : (c : ℕ) → c < 8 → get_or known.rows.acc0 c 0 ≡ col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch c 15 =
+        λ c hc. grind only (known.rows.invariant.2 c hc, e15) in
+    let l1 : (c : ℕ) → c < 8 → get_or known.rows.acc1 c 0 ≡ col_min_rows known.args.zbuf.now known.args.base_off known.args.pitch (8 + c) 15 =
+        λ c hc. grind only (known.rows.invariant.3 c hc, e15) in
+    let m_at : (c : ℕ) → c < 8 → get_or known.simd_min.result c 0 ≡ min (get_or known.rows.acc0 c 0) (get_or known.rows.acc1 c 0) =
+        λ c hc. u_bin_lane min known.rows.acc0 known.rows.acc1 known.simd_min.result c known.simd_min.ensures.value omega omega in
+    let ex = list_eq_8 known.simd_min.result known.simd_min.range-length in
+    let fm = ap (foldl min 65535) ex in
+    let m0_lt : get_or known.simd_min.result 0 0 < 65536 =
+        grind (with_elements, known.simd_min.range-length) in
+    let pm = min_pair_8_eq
+        (get_or known.rows.acc0 0 0) (get_or known.rows.acc0 1 0) (get_or known.rows.acc0 2 0) (get_or known.rows.acc0 3 0)
+        (get_or known.rows.acc0 4 0) (get_or known.rows.acc0 5 0) (get_or known.rows.acc0 6 0) (get_or known.rows.acc0 7 0)
+        (get_or known.rows.acc1 0 0) (get_or known.rows.acc1 1 0) (get_or known.rows.acc1 2 0) (get_or known.rows.acc1 3 0)
+        (get_or known.rows.acc1 4 0) (get_or known.rows.acc1 5 0) (get_or known.rows.acc1 6 0) (get_or known.rows.acc1 7 0) in
+    let hc = min16_congr _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        (l0 0 omega) (l0 1 omega) (l0 2 omega) (l0 3 omega)
+        (l0 4 omega) (l0 5 omega) (l0 6 omega) (l0 7 omega)
+        (l1 0 omega) (l1 1 omega) (l1 2 omega) (l1 3 omega)
+        (l1 4 omega) (l1 5 omega) (l1 6 omega) (l1 7 omega) in
+    let ht = min16_cols_eq_tile_min known.args.zbuf.now known.args.base_off known.args.pitch 15 in
+    grind only (known.reduce_min.ensures.value, fm, m0_lt, pm, hc, ht,
+        m_at 0 omega, m_at 1 omega, m_at 2 omega, m_at 3 omega,
+        m_at 4 omega, m_at 5 omega, m_at 6 omega, m_at 7 omega)
+
+pub hiz_tile_max_u16_opt-rows-preserved {𝓁} : hiz_tile_max_u16_opt-rows-preserved-goal {𝓁}
+hiz_tile_max_u16_opt-rows-preserved known =
+    let v0_at : (c : ℕ) → c < 8 → get_or known.from_slice-v0.result c 0 ≡ get_or known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch + c) 0 =
+        λ c hc. grind (elements, lengths, known.split_at-rs.ensures.rest, known.from_slice-v0.ensures.value, hc) in
+    let v1_at : (c : ℕ) → c < 8 → get_or known.from_slice-v1.result c 0 ≡ get_or known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch + (8 + c)) 0 =
+        λ c hc. grind (elements, lengths, known.split_at-rs.ensures.rest, known.split_at.ensures.rest, known.from_slice-v1.ensures.value, hc) in
+    let rsuc : known.rows.r ≡ suc (known.rows.r - 1) = omega in
+    let eqr : known.r.result - 1 ≡ known.rows.r = omega in
+    ( omega
+    , omega
+    , λ c hc.
+        let prev = known.rows.invariant.2 c hc in
+        let vl = v0_at c hc in
+        let lane = u_bin_lane max known.rows.acc0 known.from_slice-v0.result known.simd_max-acc0.result c
+            known.simd_max-acc0.ensures.value omega omega in
+        let step : col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch c known.rows.r
+                   ≡ max (col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch c (known.rows.r - 1))
+                         (get_or known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch + c) 0) =
+            ap (col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch c) rsuc
+            ∙ ap (λ k. max (col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch c (known.rows.r - 1))
+                           (get_or known.args.zbuf.now (known.args.base_off + k * known.args.pitch + c) 0)) (sym rsuc) in
+        grind only (lane, prev, vl, eqr, step)
+    , λ c hc.
+        let prev = known.rows.invariant.3 c hc in
+        let vl = v1_at c hc in
+        let lane = u_bin_lane max known.rows.acc1 known.from_slice-v1.result known.simd_max-acc1.result c
+            known.simd_max-acc1.ensures.value omega omega in
+        let step : col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch (8 + c) known.rows.r
+                   ≡ max (col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch (8 + c) (known.rows.r - 1))
+                         (get_or known.args.zbuf.now (known.args.base_off + known.rows.r * known.args.pitch + (8 + c)) 0) =
+            ap (col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch (8 + c)) rsuc
+            ∙ ap (λ k. max (col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch (8 + c) (known.rows.r - 1))
+                           (get_or known.args.zbuf.now (known.args.base_off + k * known.args.pitch + (8 + c)) 0)) (sym rsuc) in
+        grind only (lane, prev, vl, eqr, step)
+    )
+
+pub hiz_tile_max_u16_opt-returns {𝓁} : hiz_tile_max_u16_opt-returns-goal {𝓁}
+hiz_tile_max_u16_opt-returns known =
+    let e15 : known.rows.r - 1 ≡ 15 = omega in
+    let l0 : (c : ℕ) → c < 8 → get_or known.rows.acc0 c 0 ≡ col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch c 15 =
+        λ c hc. grind only (known.rows.invariant.2 c hc, e15) in
+    let l1 : (c : ℕ) → c < 8 → get_or known.rows.acc1 c 0 ≡ col_max_rows known.args.zbuf.now known.args.base_off known.args.pitch (8 + c) 15 =
+        λ c hc. grind only (known.rows.invariant.3 c hc, e15) in
+    let m_at : (c : ℕ) → c < 8 → get_or known.simd_max.result c 0 ≡ max (get_or known.rows.acc0 c 0) (get_or known.rows.acc1 c 0) =
+        λ c hc. u_bin_lane max known.rows.acc0 known.rows.acc1 known.simd_max.result c known.simd_max.ensures.value omega omega in
+    let ex = list_eq_8 known.simd_max.result known.simd_max.range-length in
+    let fx = ap (foldl max 0) ex in
+    let px = max_pair_8_eq
+        (get_or known.rows.acc0 0 0) (get_or known.rows.acc0 1 0) (get_or known.rows.acc0 2 0) (get_or known.rows.acc0 3 0)
+        (get_or known.rows.acc0 4 0) (get_or known.rows.acc0 5 0) (get_or known.rows.acc0 6 0) (get_or known.rows.acc0 7 0)
+        (get_or known.rows.acc1 0 0) (get_or known.rows.acc1 1 0) (get_or known.rows.acc1 2 0) (get_or known.rows.acc1 3 0)
+        (get_or known.rows.acc1 4 0) (get_or known.rows.acc1 5 0) (get_or known.rows.acc1 6 0) (get_or known.rows.acc1 7 0) in
+    let hc = max16_congr _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+        (l0 0 omega) (l0 1 omega) (l0 2 omega) (l0 3 omega)
+        (l0 4 omega) (l0 5 omega) (l0 6 omega) (l0 7 omega)
+        (l1 0 omega) (l1 1 omega) (l1 2 omega) (l1 3 omega)
+        (l1 4 omega) (l1 5 omega) (l1 6 omega) (l1 7 omega) in
+    let ht = max16_cols_eq_tile_max known.args.zbuf.now known.args.base_off known.args.pitch 15 in
+    grind only (known.reduce_max.ensures.value, fx, px, hc, ht,
+        m_at 0 omega, m_at 1 omega, m_at 2 omega, m_at 3 omega,
+        m_at 4 omega, m_at 5 omega, m_at 6 omega, m_at 7 omega)

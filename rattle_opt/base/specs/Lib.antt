@@ -1,0 +1,66 @@
+-- SPDX-License-Identifier: MIT
+-- Exact Regime A specifications for EmberGL Hi-Z 16x16 tile reductions and
+-- region occlusion culling predicates (0 axioms).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, cond, false, length, ltb, max, min, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use get_or
+
+-- Minimum of elements `zbuf[row_off + 0 .. row_off + k]` (inclusive of index `k`).
+abbrev pub row_min_upto : List ℕ → ℕ → ℕ → ℕ
+row_min_upto zbuf row_off zero = get_or zbuf row_off 0
+row_min_upto zbuf row_off (suc k) =
+    min (row_min_upto zbuf row_off k) (get_or zbuf (row_off + suc k) 0)
+
+-- Maximum of elements `zbuf[row_off + 0 .. row_off + k]` (inclusive of index `k`).
+abbrev pub row_max_upto : List ℕ → ℕ → ℕ → ℕ
+row_max_upto zbuf row_off zero = get_or zbuf row_off 0
+row_max_upto zbuf row_off (suc k) =
+    max (row_max_upto zbuf row_off k) (get_or zbuf (row_off + suc k) 0)
+
+-- Exact 16-pixel scanline min/max.
+abbrev pub row16_min : List ℕ → ℕ → ℕ
+row16_min zbuf row_off = row_min_upto zbuf row_off 15
+
+abbrev pub row16_max : List ℕ → ℕ → ℕ
+row16_max zbuf row_off = row_max_upto zbuf row_off 15
+
+-- Exact minimum across rows `0 .. r` (inclusive) of a 16-wide tile with stride `pitch`.
+abbrev pub tile_min_rows : List ℕ → ℕ → ℕ → ℕ → ℕ
+tile_min_rows zbuf base_off pitch zero = row16_min zbuf base_off
+tile_min_rows zbuf base_off pitch (suc r) =
+    min (tile_min_rows zbuf base_off pitch r) (row16_min zbuf (base_off + suc r * pitch))
+
+-- Exact maximum across rows `0 .. r` (inclusive) of a 16-wide tile with stride `pitch`.
+abbrev pub tile_max_rows : List ℕ → ℕ → ℕ → ℕ → ℕ
+tile_max_rows zbuf base_off pitch zero = row16_max zbuf base_off
+tile_max_rows zbuf base_off pitch (suc r) =
+    max (tile_max_rows zbuf base_off pitch r) (row16_max zbuf (base_off + suc r * pitch))
+
+-- Exact 16x16 Hi-Z tile minimum / maximum.
+abbrev pub tile16x16_min : List ℕ → ℕ → ℕ → ℕ
+tile16x16_min zbuf base_off pitch = tile_min_rows zbuf base_off pitch 15
+
+abbrev pub tile16x16_max : List ℕ → ℕ → ℕ → ℕ
+tile16x16_max zbuf base_off pitch = tile_max_rows zbuf base_off pitch 15
+
+-- Exact 2D region minimum over `h` rows x `w` cols (`u16` identity `65535`).
+abbrev pub rect_row_min : List ℕ → ℕ → ℕ → ℕ
+rect_row_min hiz row_off zero = 65535
+rect_row_min hiz row_off (suc w) = min (rect_row_min hiz row_off w) (get_or hiz (row_off + w) 0)
+
+abbrev pub rect_min : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+rect_min hiz base_off pitch w zero = 65535
+rect_min hiz base_off pitch w (suc h) =
+    min (rect_min hiz base_off pitch w h) (rect_row_min hiz (base_off + h * pitch) w)
+
+-- Exact 2D region maximum over `h` rows x `w` cols (`u16` identity `0`).
+abbrev pub rect_row_max : List ℕ → ℕ → ℕ → ℕ
+rect_row_max hiz row_off zero = 0
+rect_row_max hiz row_off (suc w) = max (rect_row_max hiz row_off w) (get_or hiz (row_off + w) 0)
+
+abbrev pub rect_max : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+rect_max hiz base_off pitch w zero = 0
+rect_max hiz base_off pitch w (suc h) =
+    max (rect_max hiz base_off pitch w h) (rect_row_max hiz (base_off + h * pitch) w)
